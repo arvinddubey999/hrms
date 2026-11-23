@@ -827,6 +827,10 @@
     const SURAT_LANDMARKS = [
         { title: 'Happy Residency (Vesu)', address: 'Udhana - Magdalla Rd, opp. Safal Square, Vesu, Surat, Gujarat 395007', lat: '21.146406', lon: '72.763138', keywords: ['happy residency', 'happy residency vesu', 'safal square', 'vesu', 'happy', 'residency'] },
         { title: 'Happy Residency (Amroli)', address: 'Kosad - Amroli Rd, Amroli, Surat, Gujarat 394107', lat: '21.248300', lon: '72.859600', keywords: ['happy residency', 'happy residency amroli', 'amroli', 'happy', 'residency'] },
+        { title: 'Happy Home Residency (Pal)', address: 'Pal Gam Road, Near Gaurav Path, Pal, Surat, Gujarat 394510', lat: '21.196500', lon: '72.768200', keywords: ['happy home residency', 'happy residency pal', 'happy', 'pal', 'residency'] },
+        { title: 'Happy Home Residency (Vesu)', address: 'VIP Road, Vesu, Surat, Gujarat 395007', lat: '21.149200', lon: '72.774500', keywords: ['happy home residency vesu', 'happy residency', 'vesu', 'vip road'] },
+        { title: 'Happy Residency (Adajan)', address: 'Anand Mahal Road, Adajan, Surat, Gujarat 395009', lat: '21.195000', lon: '72.793000', keywords: ['happy residency adajan', 'happy residency', 'adajan', 'anand mahal'] },
+        { title: 'Happy Residency (Dindoli)', address: 'Kharwasa Road, Dindoli, Surat, Gujarat 394210', lat: '21.142000', lon: '72.871000', keywords: ['happy residency dindoli', 'happy residency', 'dindoli'] },
         { title: 'Happy Elegance', address: 'Vesu Main Road, Vesu, Surat, Gujarat 395007', lat: '21.148500', lon: '72.772500', keywords: ['happy elegance', 'vesu', 'happy'] },
         { title: 'Happy Goldmines', address: 'Near V.I.P. Road, Vesu, Surat, Gujarat 395007', lat: '21.142000', lon: '72.781000', keywords: ['happy goldmines', 'vesu', 'happy'] },
         { title: 'Kohinoor Textile Market', address: 'Ring Road, Sahara Darwaja, Begumpura, Surat, Gujarat 395002', lat: '21.191200', lon: '72.846800', keywords: ['kohinoor', 'kohinoor market', 'kohinoor textile market', 'textile market', 'ring road', 'sahara darwaja'] },
@@ -876,6 +880,21 @@
             list.style.display = 'block';
 
             let items = [];
+
+            // 0. Coordinates match (e.g. "21.1464, 72.7631")
+            const coordMatch = query.match(/([-+]?[0-9]*\.?[0-9]+)\s*,\s*([-+]?[0-9]*\.?[0-9]+)/);
+            if (coordMatch) {
+                const cLat = parseFloat(coordMatch[1]).toFixed(6);
+                const cLon = parseFloat(coordMatch[2]).toFixed(6);
+                items.push({
+                    lat: cLat,
+                    lon: cLon,
+                    title: `Coordinates: ${cLat}, ${cLon}`,
+                    label: `Exact GPS: Latitude ${cLat}, Longitude ${cLon}`,
+                    isSuratVerified: true,
+                    priorityScore: 2000
+                });
+            }
 
             // 1. SURAT VERIFIED LOCAL CATALOG SEARCH (Priority #1)
             SURAT_LANDMARKS.forEach(lm => {
@@ -957,7 +976,7 @@
             // 4. Photon Geocoder API (indexes POIs, residential complexes, societies & landmarks)
             if (items.length < 8) {
                 try {
-                    const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&lat=21.17&lon=72.83&limit=8`;
+                    const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(query + ' Surat')}&lat=21.17&lon=72.83&limit=8`;
                     const pRes = await fetch(photonUrl);
                     if (pRes.ok) {
                         const pData = await pRes.json();
@@ -978,7 +997,7 @@
                                             title: title,
                                             label: fullLabel,
                                             isSuratVerified: isSurat,
-                                            priorityScore: isSurat ? 850 : (isGujarat ? 350 : 80)
+                                            priorityScore: isSurat ? 950 : (isGujarat ? 450 : 80)
                                         });
                                     }
                                 }

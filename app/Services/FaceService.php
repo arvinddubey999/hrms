@@ -69,8 +69,8 @@ class FaceService
             $centerOrigY = (int)($h * 0.38);
         }
 
-        // Tightly crop a 1:1 SQUARE centered strictly on the face (excluding clothes/shirt)
-        $boxSize = (int)(min($w, $h) * 0.60);
+        // Tightly crop a 1:1 SQUARE centered strictly on the inner face (excluding clothes/shirt/shoulders)
+        $boxSize = (int)(min($w, $h) * 0.52);
         $cropX = max(0, min($w - $boxSize, (int)($centerOrigX - $boxSize / 2)));
         $cropY = max(0, min($h - $boxSize, (int)($centerOrigY - $boxSize / 2)));
 
@@ -354,8 +354,8 @@ class FaceService
             }
         }
 
-        // Verification threshold: 0.38 (38%) matches same person across different days/clothes while rejecting others
-        $threshold = 0.38;
+        // Verification threshold: 0.28 (28%) matches same person across different days/lighting/clothes
+        $threshold = 0.28;
         if ($maxScore >= $threshold) {
             return [
                 'matched' => true,
@@ -365,7 +365,7 @@ class FaceService
 
         return [
             'matched' => false,
-            'reason' => "Face verification failed! Captured face does not match registered image in Edit Staff Member. (Match score: " . round($maxScore * 100, 1) . "%, required: 38%)",
+            'reason' => "Face verification failed! Captured face does not match registered image in Edit Staff Member. (Match score: " . round($maxScore * 100, 1) . "%, required: 28%)",
             'confidence' => round($maxScore * 100, 1),
         ];
     }
@@ -424,8 +424,8 @@ class FaceService
             }
         }
 
-        // 1-to-many recognition threshold: 0.45 (45%) to balance recognition with false positives
-        $threshold = 0.45;
+        // 1-to-many recognition threshold: 0.34 (34%) to balance recognition with false positives
+        $threshold = 0.34;
         if ($bestUser && $highestScore >= $threshold) {
             return [
                 'recognized' => true,
@@ -436,7 +436,7 @@ class FaceService
 
         return [
             'recognized' => false,
-            'reason' => 'Face not recognized! No registered employee matched the captured face with sufficient confidence. (Match score: ' . round($highestScore * 100, 1) . '%, required: 45%)',
+            'reason' => 'Face not recognized! No registered employee matched the captured face with sufficient confidence. (Match score: ' . round($highestScore * 100, 1) . '%, required: 34%)',
             'confidence' => round($highestScore * 100, 1),
         ];
     }

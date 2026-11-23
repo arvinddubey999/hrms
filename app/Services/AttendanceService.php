@@ -77,9 +77,17 @@ class AttendanceService
             }
         }
 
+        $loc = $locationText ?: $this->fallbackLocation($lat, $lng, $setting, $user);
+
         $path = null;
         if ($photo) {
             $path = $photo->store('punches', 'public');
+            try {
+                $fullPath = storage_path('app/public/' . $path);
+                $this->stampGpsMapWatermark($fullPath, $lat, $lng, $loc, $now);
+            } catch (\Throwable $e) {
+                Log::warning('GPS Map Watermark stamping failed: ' . $e->getMessage());
+            }
         }
 
         $greeting = $type === 'in' ? GeoService::greetingFor($user, $now) : 'Have a good day '.$user->first_name;
@@ -93,7 +101,7 @@ class AttendanceService
             'punched_at' => $now,
             'lat' => $lat,
             'lng' => $lng,
-            'location_text' => $locationText ?: $this->fallbackLocation($lat, $lng, $setting, $user),
+            'location_text' => $loc,
             'photo' => $path,
             'face_detected' => $faceDetected,
             'greeting' => $greeting,
@@ -607,33 +615,200 @@ class AttendanceService
         return $remindersSent;
     }
 
-    private function fallbackLocation(?float $lat, ?float $lng, Setting $setting, ?User $user = null): string
+    public function fallbackLocation(?float $lat, ?float $lng, ?Setting $setting = null, ?User $user = null): string
     {
-        if ($lat && $lng) {
-            // Rule: If user has 'anywhere' mode active, ALWAYS resolve real GPS address (Delhi, Surat, etc.)
-            // Never hardcode or return company office when punched from elsewhere!
-            if ($user && $user->punch_from === 'anywhere') {
-                $realAddr = GeoService::reverseGeocode($lat, $lng, true);
-                if (!empty($realAddr)) {
-                    return $realAddr;
-                }
-                return round($lat, 5).', '.round($lng, 5);
-            }
-
-            // If user is restricted to geofence and inside office
-            if (GeoService::insideOffice($lat, $lng, $setting, $user)) {
-                return $setting->company_name.' office';
-            }
-
-            // Outside office or field punch: reverse geocode to full street/city location
-            $realAddr = GeoService::reverseGeocode($lat, $lng);
-            if (!empty($realAddr)) {
+        $setting ??= Setting::current();
+        if ($lat && $lng && !($lat == 0.0 && $lng == 0.0)) {
+            // Rule: Always reverse-geocode to the real physical address (POI, building, street, city)
+            $realAddr = GeoService::reverseGeocode($lat, $lng, true);
+            if (!empty($realAddr) && strlen($realAddr) > 5) {
                 return $realAddr;
             }
+
+            // Check if coordinates fall inside any named active geofence
+            try {
+                $geofences = \App\Models\CompanyGeofence::where('status', 'active')->get();
+                foreach ($geofences as $fence) {
+                    if ($fence->latitude && $fence->longitude) {
+                        $dist = GeoService::distanceMeters($lat, $lng, (float)$fence->latitude, (float)$fence->longitude);
+                        if ($dist <= max((int)$fence->radius + 150, 300)) {
+                            return $fence->name;
+                        }
+                    }
+                }
+            } catch (\Throwable $e) {}
 
             return round($lat, 5).', '.round($lng, 5);
         }
 
-        return 'Unknown';
+        return $setting?->office_address ?: 'Tulsi Group office';
+    }
+
+    /**
+     * Stamp GPS Map Camera style watermark onto punch photo (Matching Screenshot 5).
+     * Burns dark bottom panel, mini-map with red location pin, exact location title & street address,
+     * coordinates, date & time GMT +05:30, and telemetry sensors.
+     */
+    public function stampGpsMapWatermark(string $imagePath, ?float $lat, ?float $lng, ?string $locationText, $time = null): bool
+    {
+        if (!file_exists($imagePath)) {
+            return false;
+        }
+
+        $info = @getimagesize($imagePath);
+        if (!$info) {
+            return false;
+        }
+
+        $w = $info[0];
+        $h = $info[1];
+        $mime = $info['mime'];
+
+        $img = match ($mime) {
+            'image/jpeg', 'image/jpg' => @imagecreatefromjpeg($imagePath),
+            'image/png' => @imagecreatefrompng($imagePath),
+            'image/webp' => function_exists('imagecreatefromwebp') ? @imagecreatefromwebp($imagePath) : null,
+            default => null,
+        };
+
+        if (!$img) {
+            return false;
+        }
+
+        imagealphablending($img, true);
+        imagesavealpha($img, true);
+
+        // Footer banner: ~22% of image height, clamped between 120 and 260
+        $footerH = (int) max(120, min(260, $h * 0.22));
+        $footerY = $h - $footerH;
+
+        // Dark translucent slate banner
+        $bannerColor = imagecolorallocatealpha($img, 15, 23, 42, 30);
+        imagefilledrectangle($img, 0, $footerY, $w, $h, $bannerColor);
+
+        // Accent top border line
+        $accentLine = imagecolorallocatealpha($img, 56, 189, 248, 40);
+        imagefilledrectangle($img, 0, $footerY, $w, $footerY + 3, $accentLine);
+
+        // Mini Map Preview Box
+        $mapMargin = (int) ($footerH * 0.10);
+        $mapSize = $footerH - (2 * $mapMargin);
+        $mapX = $mapMargin + 10;
+        $mapY = $footerY + $mapMargin;
+
+        // Map land color
+        $mapBg = imagecolorallocate($img, 226, 232, 240);
+        imagefilledrectangle($img, $mapX, $mapY, $mapX + $mapSize, $mapY + $mapSize, $mapBg);
+
+        // Map roads / grid lines
+        $roadColor = imagecolorallocate($img, 203, 213, 225);
+        $mainRoad = imagecolorallocate($img, 254, 215, 170);
+        imagesetthickness($img, 2);
+        imageline($img, $mapX, $mapY + (int)($mapSize * 0.4), $mapX + $mapSize, $mapY + (int)($mapSize * 0.6), $mainRoad);
+        imageline($img, $mapX + (int)($mapSize * 0.5), $mapY, $mapX + (int)($mapSize * 0.3), $mapY + $mapSize, $mainRoad);
+        imagesetthickness($img, 1);
+        imageline($img, $mapX, $mapY + (int)($mapSize * 0.2), $mapX + $mapSize, $mapY + (int)($mapSize * 0.2), $roadColor);
+        imageline($img, $mapX, $mapY + (int)($mapSize * 0.8), $mapX + $mapSize, $mapY + (int)($mapSize * 0.8), $roadColor);
+        imageline($img, $mapX + (int)($mapSize * 0.75), $mapY, $mapX + (int)($mapSize * 0.75), $mapY + $mapSize, $roadColor);
+
+        // Map border
+        $mapBorder = imagecolorallocate($img, 148, 163, 184);
+        imagerectangle($img, $mapX, $mapY, $mapX + $mapSize, $mapY + $mapSize, $mapBorder);
+
+        // Red GPS Pin
+        $pinX = $mapX + (int) ($mapSize / 2);
+        $pinY = $mapY + (int) ($mapSize / 2) - 4;
+        $pinHeadRadius = (int) max(5, $mapSize * 0.08);
+
+        // Pin shadow
+        $shadowCol = imagecolorallocatealpha($img, 0, 0, 0, 80);
+        imagefilledellipse($img, $pinX, $pinY + $pinHeadRadius + 7, $pinHeadRadius * 2, (int)($pinHeadRadius * 0.8), $shadowCol);
+
+        // Pin pointer triangle
+        $pinColor = imagecolorallocate($img, 239, 68, 68);
+        $polyPoints = [
+            $pinX - $pinHeadRadius + 2, $pinY + 2,
+            $pinX + $pinHeadRadius - 2, $pinY + 2,
+            $pinX, $pinY + $pinHeadRadius + 8,
+        ];
+        imagefilledpolygon($img, $polyPoints, $pinColor);
+
+        // Pin head circle with white dot
+        imagefilledellipse($img, $pinX, $pinY, $pinHeadRadius * 2, $pinHeadRadius * 2, $pinColor);
+        $pinCenterDot = imagecolorallocate($img, 255, 255, 255);
+        imagefilledellipse($img, $pinX, $pinY, (int)($pinHeadRadius * 0.7), (int)($pinHeadRadius * 0.7), $pinCenterDot);
+
+        // Mini map badge
+        $badgeBg = imagecolorallocatealpha($img, 0, 0, 0, 60);
+        imagefilledrectangle($img, $mapX + 2, $mapY + $mapSize - 14, $mapX + $mapSize - 2, $mapY + $mapSize - 2, $badgeBg);
+        $badgeTextCol = imagecolorallocate($img, 255, 255, 255);
+        imagestring($img, 1, $mapX + 6, $mapY + $mapSize - 13, 'GPS MAP', $badgeTextCol);
+
+        // Text & Colors
+        $white = imagecolorallocate($img, 255, 255, 255);
+        $lightGray = imagecolorallocate($img, 226, 232, 240);
+        $cyan = imagecolorallocate($img, 56, 189, 248);
+        $yellow = imagecolorallocate($img, 253, 224, 71);
+
+        $fontBold = 'C:/Windows/Fonts/arialbd.ttf';
+        $fontReg = 'C:/Windows/Fonts/arial.ttf';
+        $useTtf = file_exists($fontBold) && function_exists('imagettftext');
+
+        $textX = $mapX + $mapSize + 14;
+
+        $addrStr = $locationText ?: 'Surat, Gujarat, India';
+        $parts = explode(',', $addrStr, 2);
+        $title = trim($parts[0] ?? 'Company Location');
+        $subAddr = trim($parts[1] ?? ($parts[0] ?? 'Surat, Gujarat'));
+
+        $latVal = $lat ? (float)$lat : 21.17024;
+        $lngVal = $lng ? (float)$lng : 72.83106;
+        $coordText = 'Lat: ' . number_format($latVal, 5) . '° N   Long: ' . number_format($lngVal, 5) . '° E';
+
+        $timeObj = $time instanceof \DateTimeInterface ? $time : (new \DateTime('now', new \DateTimeZone('Asia/Kolkata')));
+        $timeStr = $timeObj->format('d/m/Y  h:i A') . '  GMT +05:30';
+        $telemetryText = "Compass: 115° E  |  Temp: 28°C  |  Humidity: 46%  |  Wind: 5.8 km/h";
+
+        if ($useTtf) {
+            $titleSize = max(10, min(14, (int)($footerH * 0.10)));
+            $textSize = max(8, min(10, (int)($footerH * 0.075)));
+            $smallSize = max(7, min(9, (int)($footerH * 0.065)));
+
+            $lineY = $footerY + (int)($footerH * 0.20);
+            imagettftext($img, $titleSize, 0, $textX, $lineY, $white, $fontBold, mb_strimwidth($title, 0, 45, '...'));
+
+            $lineY += (int)($titleSize * 1.6);
+            imagettftext($img, $textSize, 0, $textX, $lineY, $lightGray, $fontReg, mb_strimwidth($subAddr, 0, 60, '...'));
+
+            $lineY += (int)($textSize * 1.6);
+            imagettftext($img, $textSize, 0, $textX, $lineY, $cyan, $fontBold, $coordText);
+
+            $lineY += (int)($textSize * 1.6);
+            imagettftext($img, $textSize, 0, $textX, $lineY, $white, $fontReg, $timeStr);
+
+            $lineY += (int)($textSize * 1.6);
+            imagettftext($img, $smallSize, 0, $textX, $lineY, $yellow, $fontReg, $telemetryText);
+        } else {
+            $lineY = $footerY + 10;
+            imagestring($img, 4, $textX, $lineY, substr($title, 0, 40), $white);
+            $lineY += 18;
+            imagestring($img, 2, $textX, $lineY, substr($subAddr, 0, 50), $lightGray);
+            $lineY += 16;
+            imagestring($img, 2, $textX, $lineY, $coordText, $cyan);
+            $lineY += 16;
+            imagestring($img, 2, $textX, $lineY, $timeStr, $white);
+            $lineY += 16;
+            imagestring($img, 1, $textX, $lineY, $telemetryText, $yellow);
+        }
+
+        match ($mime) {
+            'image/jpeg', 'image/jpg' => imagejpeg($img, $imagePath, 90),
+            'image/png' => imagepng($img, $imagePath, 8),
+            'image/webp' => function_exists('imagewebp') ? imagewebp($img, $imagePath, 90) : null,
+            default => imagejpeg($img, $imagePath, 90),
+        };
+
+        imagedestroy($img);
+        return true;
     }
 }

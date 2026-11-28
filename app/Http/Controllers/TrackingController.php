@@ -61,17 +61,38 @@ class TrackingController extends Controller
     public function exportTimeline(Request $request)
     {
         $authUser = auth()->user();
-        if ($authUser && !$authUser->hasPermission('tracking.view') && !$authUser->hasPermission('geofence.tracking') && !$authUser->isAdmin()) {
-            abort(403, 'Unauthorized access to live tracking report.');
+        if (!$authUser) {
+            $token = $request->query('token') ?: $request->bearerToken();
+            if ($token) {
+                $u = User::where('api_token', $token)->where('status', 'active')->first();
+                if ($u) {
+                    $authUser = $u;
+                    auth()->login($u);
+                }
+            }
         }
 
-        $date = $request->get('date', now()->toDateString());
         $userId = $request->get('employee');
-
         $employee = $userId ? User::with('company')->find($userId) : null;
         if (!$employee) {
             return back()->with('error', 'Please select an employee to export timeline.');
         }
+
+        // Allow Super Admin, Admin, Manager, users with tracking permissions, or the employee themselves
+        if ($authUser) {
+            $hasAccess = $authUser->isSuperAdmin()
+                || $authUser->isAdmin()
+                || $authUser->isManager()
+                || $authUser->hasPermission('tracking.view')
+                || $authUser->hasPermission('geofence.tracking')
+                || ((int)$authUser->id === (int)$employee->id);
+
+            if (!$hasAccess) {
+                abort(403, 'Unauthorized access to live tracking report.');
+            }
+        }
+
+        $date = $request->get('date', now()->toDateString());
 
         $pings = LocationPing::query()
             ->where('user_id', $employee->id)
@@ -86,9 +107,9 @@ class TrackingController extends Controller
         $cleanEmpName = preg_replace('/[\\/:*?"<>|]/', '_', $empName);
         $filename = "Location_Timeline_Report_{$cleanEmpName}_{$formattedDate}.xls";
 
-        return response()->streamDownload(function () use ($companyName, $empName, $formattedDate, $pings) {
-            echo view('tracking.export_excel', compact('companyName', 'empName', 'formattedDate', 'pings'))->render();
-        }, $filename, [
+        $html = view('tracking.export_excel', compact('companyName', 'empName', 'formattedDate', 'pings'))->render();
+
+        return response($html, 200, [
             'Content-Type' => 'application/vnd.ms-excel; charset=UTF-8',
             'Content-Disposition' => "attachment; filename=\"{$filename}\"",
             'Cache-Control' => 'max-age=0, no-cache, no-store, must-revalidate',

@@ -897,11 +897,14 @@
             }
 
             // 1. SURAT VERIFIED LOCAL CATALOG SEARCH (Priority #1)
+            const queryWords = q.split(/\s+/).filter(w => w.length > 1);
             SURAT_LANDMARKS.forEach(lm => {
                 const titleLower = lm.title.toLowerCase();
                 const addrLower = lm.address.toLowerCase();
+                const haystack = (titleLower + ' ' + addrLower + ' ' + lm.keywords.join(' ')).toLowerCase();
                 const matchesKeyword = lm.keywords.some(k => q.includes(k) || k.includes(q));
-                if (titleLower.includes(q) || addrLower.includes(q) || matchesKeyword) {
+                const allWordsMatch = queryWords.length > 0 && queryWords.every(w => haystack.includes(w));
+                if (titleLower.includes(q) || addrLower.includes(q) || matchesKeyword || allWordsMatch) {
                     items.push({
                         lat: lm.lat,
                         lon: lm.lon,

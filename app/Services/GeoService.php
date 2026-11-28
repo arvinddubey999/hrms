@@ -101,7 +101,8 @@ class GeoService
                 foreach ($geofences as $fence) {
                     if ($fence->latitude && $fence->longitude) {
                         $dist = self::distanceMeters($lat, $lng, (float)$fence->latitude, (float)$fence->longitude);
-                        if ($dist <= max((int)$fence->radius + 150, 300)) {
+                        $fenceRadius = max((int)($fence->radius ?: 100), 50);
+                        if ($dist <= $fenceRadius) {
                             return $fence->name;
                         }
                     }
@@ -113,17 +114,30 @@ class GeoService
                 $setting = Setting::current();
                 if ($setting && $setting->office_lat && $setting->office_lng) {
                     $dist = self::distanceMeters($lat, $lng, (float)$setting->office_lat, (float)$setting->office_lng);
-                    if ($dist <= max((int)($setting->geofence_radius_m ?: 100) + 150, 400)) {
-                        return $setting->office_address ?: 'Company Office';
+                    $officeRadius = max((int)($setting->geofence_radius_m ?: 100), 50);
+                    if ($dist <= $officeRadius) {
+                        return $setting->office_address ?: 'Tulsi Group office';
                     }
                 }
             } catch (\Throwable $e) {}
         }
 
-        // 3. Reverse geocode: Prioritize Photon for POI/building + street, fallback to Nominatim
+        // 3. External Reverse Geocode with Caching
         $cacheKey = "rev_geo_" . round($lat, 4) . "_" . round($lng, 4);
         $resolveFn = function () use ($lat, $lng) {
-            // A. Primary: Photon Reverse Geocoder (resolves exact landmark, building, street, and society)
+            // A. Google Maps Geocoding API (highest priority if key is configured)
+            $googleKey = config('services.google.maps_api_key') ?: env('GOOGLE_MAPS_API_KEY') ?: env('GOOGLE_MAP_KEY');
+            if (!empty($googleKey)) {
+                try {
+                    $gUrl = "https://maps.googleapis.com/maps/api/geocode/json?latlng={$lat},{$lng}&key={$googleKey}";
+                    $gJson = self::fetchJson($gUrl);
+                    if (!empty($gJson['results'][0]['formatted_address'])) {
+                        return Str::limit($gJson['results'][0]['formatted_address'], 120);
+                    }
+                } catch (\Throwable $e) {}
+            }
+
+            // B. Photon Reverse Geocoder (resolves exact landmark, building, society, and street)
             try {
                 $pUrl = "https://photon.komoot.io/reverse?lat={$lat}&lon={$lng}";
                 $pJson = self::fetchJson($pUrl);
@@ -135,22 +149,54 @@ class GeoService
                     } elseif (!$city && !empty($feat['postcode']) && str_starts_with($feat['postcode'], '395')) {
                         $city = 'Surat';
                     }
+                    $nameOrHouse = $feat['name'] ?? null;
+                    $street = $feat['street'] ?? $feat['housenumber'] ?? null;
+                    $locality = $feat['locality'] ?? $feat['district'] ?? $feat['county'] ?? null;
                     $pParts = array_filter([
-                        $feat['name'] ?? null,
-                        $feat['street'] ?? $feat['housenumber'] ?? null,
-                        $feat['district'] ?? $feat['locality'] ?? $feat['county'] ?? null,
+                        $nameOrHouse,
+                        $street,
+                        $locality,
                         $city,
                         $feat['state'] ?? 'Gujarat',
                         $feat['postcode'] ?? null,
                         'India',
                     ]);
-                    if (!empty($feat['name']) || !empty($feat['street'])) {
+                    if (!empty($nameOrHouse) || !empty($street)) {
                         return Str::limit(implode(', ', array_unique($pParts)), 120);
                     }
                 }
             } catch (\Throwable $e) {}
 
-            // B. Secondary: Nominatim OpenStreetMap Reverse Geocoder
+            // C. BigDataCloud Reverse Geocoding (high accuracy locality and sublocality in India)
+            try {
+                $bdcUrl = "https://api.bigdatacloud.net/data/reverse-geocode-client?latitude={$lat}&longitude={$lng}&localityLanguage=en";
+                $bdcJson = self::fetchJson($bdcUrl);
+                if ($bdcJson) {
+                    $locality = $bdcJson['locality'] ?? null;
+                    $city = $bdcJson['city'] ?? $locality;
+                    $state = $bdcJson['principalSubdivision'] ?? null;
+                    $admin = array_column($bdcJson['localityInfo']['administrative'] ?? [], 'name');
+                    $suburb = null;
+                    foreach ($admin as $admName) {
+                        if ($admName !== 'India' && $admName !== $state && $admName !== $city && stripos($admName, 'district') === false) {
+                            $suburb = $admName;
+                            break;
+                        }
+                    }
+                    $bdcParts = array_filter([
+                        $suburb,
+                        $locality,
+                        $city,
+                        $state,
+                        'India',
+                    ]);
+                    if (count($bdcParts) >= 3) {
+                        return Str::limit(implode(', ', array_unique($bdcParts)), 120);
+                    }
+                }
+            } catch (\Throwable $e) {}
+
+            // D. Nominatim OpenStreetMap Reverse Geocoder
             try {
                 $url = "https://nominatim.openstreetmap.org/reverse?format=json&lat={$lat}&lon={$lng}&zoom=18&addressdetails=1";
                 $json = self::fetchJson($url);
@@ -158,8 +204,9 @@ class GeoService
                     $addr = $json['address'] ?? [];
                     $specificParts = array_filter([
                         $addr['amenity'] ?? $addr['building'] ?? $addr['shop'] ?? $addr['office'] ?? $addr['residential'] ?? null,
+                        $addr['suburb'] ?? $addr['neighbourhood'] ?? $addr['residential'] ?? null,
                         $addr['road'] ?? $addr['pedestrian'] ?? null,
-                        $addr['neighbourhood'] ?? $addr['suburb'] ?? $addr['city_district'] ?? null,
+                        $addr['city_district'] ?? $addr['district'] ?? null,
                         $addr['city'] ?? $addr['town'] ?? $addr['village'] ?? null,
                         $addr['state'] ?? null,
                         $addr['postcode'] ?? null,

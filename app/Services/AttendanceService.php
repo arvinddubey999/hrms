@@ -619,24 +619,25 @@ class AttendanceService
     {
         $setting ??= Setting::current();
         if ($lat && $lng && !($lat == 0.0 && $lng == 0.0)) {
-            // Rule: Always reverse-geocode to the real physical address (POI, building, street, city)
-            $realAddr = GeoService::reverseGeocode($lat, $lng, true);
-            if (!empty($realAddr) && strlen($realAddr) > 5) {
-                return $realAddr;
-            }
-
-            // Check if coordinates fall inside any named active geofence
+            // 1. Check if coordinates fall inside any named active company geofence
             try {
                 $geofences = \App\Models\CompanyGeofence::where('status', 'active')->get();
                 foreach ($geofences as $fence) {
                     if ($fence->latitude && $fence->longitude) {
                         $dist = GeoService::distanceMeters($lat, $lng, (float)$fence->latitude, (float)$fence->longitude);
-                        if ($dist <= max((int)$fence->radius + 150, 300)) {
+                        $fenceRadius = max((int)($fence->radius ?: 100), 50);
+                        if ($dist <= $fenceRadius) {
                             return $fence->name;
                         }
                     }
                 }
             } catch (\Throwable $e) {}
+
+            // 2. Reverse-geocode to the real physical address (Google Maps / POI, building, street, city)
+            $realAddr = GeoService::reverseGeocode($lat, $lng, true);
+            if (!empty($realAddr) && strlen($realAddr) > 5) {
+                return $realAddr;
+            }
 
             return round($lat, 5).', '.round($lng, 5);
         }

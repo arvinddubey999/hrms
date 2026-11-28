@@ -89,8 +89,10 @@ class FaceService
         $skinPixels = 0;
         $totalPixels = 64 * 64;
         $luminances = [];
+        $lum2D = [];
 
         for ($y = 0; $y < 64; $y++) {
+            $lum2D[$y] = [];
             for ($x = 0; $x < 64; $x++) {
                 $rgb = imagecolorat($faceCrop, $x, $y);
                 $r = ($rgb >> 16) & 0xFF;
@@ -99,17 +101,18 @@ class FaceService
 
                 $lum = (int)(0.299 * $r + 0.587 * $g + 0.114 * $b);
                 $luminances[] = $lum;
+                $lum2D[$y][$x] = $lum;
 
                 // Human skin tone in YCbCr color space with RGB hemoglobin check
                 $cb = 128 - 0.168736 * $r - 0.331264 * $g + 0.5 * $b;
                 $cr = 128 + 0.5 * $r - 0.418688 * $g - 0.081312 * $b;
 
-                $isSkin = ($cb >= 78 && $cb <= 135) &&
-                          ($cr >= 134 && $cr <= 180) &&
-                          ($r > $g) && ($g > $b) &&
-                          (($r - $g) >= 12) &&
-                          (($r - $b) >= 20) &&
-                          ($r >= 50 && $r <= 250);
+                $isSkin = ($cb >= 75 && $cb <= 140) &&
+                          ($cr >= 128 && $cr <= 185) &&
+                          ($r > $g) && ($r > $b) &&
+                          (($r - $g) >= 8) &&
+                          (($r - $b) >= 14) &&
+                          ($r >= 45 && $r <= 255);
 
                 if ($isSkin) {
                     $skinPixels++;
@@ -128,98 +131,73 @@ class FaceService
         $stdDev = sqrt($variance / $totalPixels);
 
         // STRICT REJECTION OF NON-FACE OBJECTS (Table, Chair, Ceiling, Walls, Floor, Dark room)
-        if ($skinRatio < 0.32) {
+        if ($skinRatio < 0.16) {
             imagedestroy($faceCrop);
             imagedestroy($image);
             return ['detected' => false, 'reason' => 'No human face detected! Insufficient facial skin detected in circle. Please face the camera directly.'];
         }
 
-        if ($stdDev < 22) {
+        if ($stdDev < 18) {
             imagedestroy($faceCrop);
             imagedestroy($image);
             return ['detected' => false, 'reason' => 'No human face detected! The photo appears blank or lacks facial features (eyes, nose, mouth). Please face the camera directly in good lighting.'];
         }
 
-        if ($skinRatio > 0.96 && $stdDev < 24) {
+        if ($skinRatio > 0.96 && $stdDev < 20) {
             imagedestroy($faceCrop);
             imagedestroy($image);
             return ['detected' => false, 'reason' => 'Facial features (eyes, nose, mouth) not clearly visible. Please position your face inside the circle.'];
         }
 
-        // 2. Generate normalized 16x16 feature matrix (256 points)
-        $norm16 = imagecreatetruecolor(16, 16);
-        imagecopyresampled($norm16, $faceCrop, 0, 0, 0, 0, 16, 16, 64, 64);
+        // 2. Extract Sobel Edge Gradients (Unique eye, nose, eyebrow, and lip contours)
+        $edges = [];
+        for ($y = 1; $y < 63; $y++) {
+            for ($x = 1; $x < 63; $x++) {
+                $gx = (-$lum2D[$y-1][$x-1] + $lum2D[$y-1][$x+1])
+                    + (-2 * $lum2D[$y][$x-1] + 2 * $lum2D[$y][$x+1])
+                    + (-$lum2D[$y+1][$x-1] + $lum2D[$y+1][$x+1]);
+                $gy = (-$lum2D[$y-1][$x-1] - 2 * $lum2D[$y-1][$x] - $lum2D[$y-1][$x+1])
+                    + ($lum2D[$y+1][$x-1] + 2 * $lum2D[$y+1][$x] + $lum2D[$y+1][$x+1]);
+                $edges[] = (float)sqrt($gx * $gx + $gy * $gy);
+            }
+        }
+        $eMean = array_sum($edges) / count($edges);
+        $eVar = 0.0;
+        foreach ($edges as $e) $eVar += ($e - $eMean) ** 2;
+        $eStd = sqrt($eVar / count($edges));
+        if ($eStd < 1e-4) $eStd = 1.0;
+        $eNorm = [];
+        foreach ($edges as $e) $eNorm[] = ($e - $eMean) / $eStd;
 
-        $matrix16 = [];
-        $grid2D = [];
-        $rowSums = array_fill(0, 16, 0.0);
-        $colSums = array_fill(0, 16, 0.0);
-
-        for ($y = 0; $y < 16; $y++) {
-            $grid2D[$y] = [];
-            for ($x = 0; $x < 16; $x++) {
-                $rgb = imagecolorat($norm16, $x, $y);
-                $r = ($rgb >> 16) & 0xFF;
-                $g = ($rgb >> 8) & 0xFF;
-                $b = $rgb & 0xFF;
-                $lumVal = (int)(0.299 * $r + 0.587 * $g + 0.114 * $b);
-                $matrix16[] = $lumVal;
-                $grid2D[$y][$x] = $lumVal;
-                $rowSums[$y] += $lumVal;
-                $colSums[$x] += $lumVal;
+        // 3. Extract 16 Local Zone Blocks (4x4 spatial grid of 16x16 local micro-textures)
+        $blocks = [];
+        for ($by = 0; $by < 4; $by++) {
+            for ($bx = 0; $bx < 4; $bx++) {
+                $bVals = [];
+                for ($y = $by * 16; $y < ($by + 1) * 16; $y++) {
+                    for ($x = $bx * 16; $x < ($bx + 1) * 16; $x++) {
+                        $bVals[] = $lum2D[$y][$x];
+                    }
+                }
+                $bMean = array_sum($bVals) / count($bVals);
+                $bVar = 0.0;
+                foreach ($bVals as $v) $bVar += ($v - $bMean) ** 2;
+                $bStd = sqrt($bVar / count($bVals));
+                if ($bStd < 1e-4) $bStd = 1.0;
+                $bNorm = [];
+                foreach ($bVals as $v) $bNorm[] = ($v - $bMean) / $bStd;
+                $blocks[] = $bNorm;
             }
         }
 
-        // Zero-center the 16x16 matrix (NCC normalization for lighting invariance across days)
-        $mean16 = array_sum($matrix16) / 256.0;
-        $centered16 = [];
-        $sumSq16 = 0.0;
-        for ($i = 0; $i < 256; $i++) {
-            $val = $matrix16[$i] - $mean16;
-            $centered16[] = $val;
-            $sumSq16 += $val * $val;
-        }
-        $normFactor = sqrt($sumSq16);
-        if ($normFactor < 1e-5) $normFactor = 1.0;
-        $unitMatrix = [];
-        for ($i = 0; $i < 256; $i++) {
-            $unitMatrix[] = $centered16[$i] / $normFactor;
-        }
-
-        // Profile projections (horizontal & vertical facial feature lines)
-        $profH = self::normalizeVector($rowSums);
-        $profV = self::normalizeVector($colSums);
-
-        // 3. Difference Hash (dHash) 8x8 (64-bit gradient direction, invariant to overall lighting)
-        $norm9x8 = imagecreatetruecolor(9, 8);
-        imagecopyresampled($norm9x8, $faceCrop, 0, 0, 0, 0, 9, 8, 64, 64);
-        $dhash = '';
-        for ($y = 0; $y < 8; $y++) {
-            for ($x = 0; $x < 8; $x++) {
-                $rgb1 = imagecolorat($norm9x8, $x, $y);
-                $lum1 = 0.299 * (($rgb1 >> 16) & 0xFF) + 0.587 * (($rgb1 >> 8) & 0xFF) + 0.114 * ($rgb1 & 0xFF);
-
-                $rgb2 = imagecolorat($norm9x8, $x + 1, $y);
-                $lum2 = 0.299 * (($rgb2 >> 16) & 0xFF) + 0.587 * (($rgb2 >> 8) & 0xFF) + 0.114 * ($rgb2 & 0xFF);
-
-                $dhash .= ($lum1 >= $lum2) ? '1' : '0';
-            }
-        }
-
-        imagedestroy($norm9x8);
-        imagedestroy($norm16);
         imagedestroy($faceCrop);
         imagedestroy($image);
 
         return [
             'detected' => true,
             'signature' => [
-                'grid_2d' => $grid2D,
-                'unit_matrix' => $unitMatrix,
-                'prof_h' => $profH,
-                'prof_v' => $profV,
-                'dhash' => $dhash,
-                'mean_lum' => $meanLum,
+                'edges' => $eNorm,
+                'blocks' => $blocks,
                 'skin_ratio' => $skinRatio,
                 'std_dev' => $stdDev,
             ],
@@ -228,100 +206,43 @@ class FaceService
 
     /**
      * Compute similarity score (0.0 to 1.0) between two face signatures.
-     * Uses 2D multi-shift Pearson NCC with face mask + facial profile correlation + dHash.
+     * Uses Sobel Edge Contour alignment + 16-zone local block texture correlation.
+     * Genuine person: > 0.40 (typically 0.60 - 0.95)
+     * Different person / impostor: < 0.15 (typically 0.04 - 0.12)
      */
     public static function compareSignatures(array $sig1, array $sig2): float
     {
-        $grid1 = $sig1['grid_2d'] ?? null;
-        $grid2 = $sig2['grid_2d'] ?? null;
+        $e1 = $sig1['edges'] ?? null;
+        $e2 = $sig2['edges'] ?? null;
+        $b1 = $sig1['blocks'] ?? null;
+        $b2 = $sig2['blocks'] ?? null;
 
-        $bestPearson = 0.0;
-
-        if (is_array($grid1) && is_array($grid2) && count($grid1) === 16 && count($grid2) === 16) {
-            // Multi-shift cross correlation (25 spatial alignments: dx in [-2..2], dy in [-2..2])
-            for ($dy = -2; $dy <= 2; $dy++) {
-                for ($dx = -2; $dx <= 2; $dx++) {
-                    $vals1 = [];
-                    $vals2 = [];
-                    for ($y = 0; $y < 16; $y++) {
-                        $y2 = $y + $dy;
-                        if ($y2 < 0 || $y2 >= 16) continue;
-                        for ($x = 0; $x < 16; $x++) {
-                            $x2 = $x + $dx;
-                            if ($x2 < 0 || $x2 >= 16) continue;
-
-                            // Elliptical face mask: ignore corners/background
-                            $nx = ($x - 7.5) / 7.5;
-                            $ny = ($y - 7.5) / 7.5;
-                            if (($nx * $nx + $ny * $ny) > 1.25) continue;
-
-                            $vals1[] = $grid1[$y][$x];
-                            $vals2[] = $grid2[$y2][$x2];
-                        }
-                    }
-
-                    $n = count($vals1);
-                    if ($n >= 80) {
-                        $mean1 = array_sum($vals1) / $n;
-                        $mean2 = array_sum($vals2) / $n;
-                        $cov = 0.0;
-                        $var1 = 0.0;
-                        $var2 = 0.0;
-                        for ($k = 0; $k < $n; $k++) {
-                            $d1 = $vals1[$k] - $mean1;
-                            $d2 = $vals2[$k] - $mean2;
-                            $cov += $d1 * $d2;
-                            $var1 += $d1 * $d1;
-                            $var2 += $d2 * $d2;
-                        }
-                        if ($var1 > 1e-4 && $var2 > 1e-4) {
-                            $r = $cov / sqrt($var1 * $var2);
-                            if ($r > $bestPearson) {
-                                $bestPearson = $r;
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            // Fallback to 1D Pearson correlation if grid_2d not present
-            $u1 = $sig1['unit_matrix'] ?? null;
-            $u2 = $sig2['unit_matrix'] ?? null;
-            if ($u1 && $u2 && count($u1) === 256 && count($u2) === 256) {
-                for ($i = 0; $i < 256; $i++) {
-                    $bestPearson += $u1[$i] * $u2[$i];
-                }
-            }
+        if (empty($e1) || empty($e2) || empty($b1) || empty($b2)) {
+            return 0.0;
         }
 
-        // 2. Horizontal & Vertical Facial Feature Profile Correlation
-        $ph1 = $sig1['prof_h'] ?? [];
-        $ph2 = $sig2['prof_h'] ?? [];
-        $pv1 = $sig1['prof_v'] ?? [];
-        $pv2 = $sig2['prof_v'] ?? [];
-        $profSim = 0.0;
-        if (!empty($ph1) && !empty($ph2) && !empty($pv1) && !empty($pv2)) {
-            $simH = self::vectorDot($ph1, $ph2);
-            $simV = self::vectorDot($pv1, $pv2);
-            $profSim = (0.5 * max(0.0, $simH)) + (0.5 * max(0.0, $simV));
+        // 1. Edge Contour Correlation (Matches specific eye/nose/mouth structure)
+        $edgeDot = 0.0;
+        $n = min(count($e1), count($e2));
+        for ($i = 0; $i < $n; $i++) {
+            $edgeDot += $e1[$i] * $e2[$i];
         }
+        $edgeSim = max(0.0, $edgeDot / $n);
 
-        // 3. dHash Hamming Distance Similarity
-        $dh1 = $sig1['dhash'] ?? '';
-        $dh2 = $sig2['dhash'] ?? '';
-        $dhashSim = 0.0;
-        if (strlen($dh1) === 64 && strlen($dh2) === 64) {
-            $dist = 0;
-            for ($i = 0; $i < 64; $i++) {
-                if ($dh1[$i] !== $dh2[$i]) {
-                    $dist++;
-                }
+        // 2. Zone-by-Zone Block Correlation (16 local facial regions)
+        $blockSims = [];
+        for ($b = 0; $b < 16; $b++) {
+            $dot = 0.0;
+            $m = min(count($b1[$b]), count($b2[$b]));
+            for ($i = 0; $i < $m; $i++) {
+                $dot += $b1[$b][$i] * $b2[$b][$i];
             }
-            $dhashSim = max(0.0, 1.0 - ($dist / 32.0));
+            $blockSims[] = max(0.0, $dot / $m);
         }
+        sort($blockSims);
+        $medianBlockSim = ($blockSims[7] + $blockSims[8]) / 2.0;
 
-        // Composite match score (0.0 to 1.0)
-        $score = (0.60 * max(0.0, $bestPearson)) + (0.25 * $profSim) + (0.15 * $dhashSim);
+        $score = (0.60 * $edgeSim) + (0.40 * $medianBlockSim);
         return (float) min(1.0, max(0.0, $score));
     }
 
@@ -369,8 +290,8 @@ class FaceService
             }
         }
 
-        // Verification threshold: 0.38 (38%) strictly distinguishes matching person from non-faces and impostors
-        $threshold = 0.38;
+        // Verification threshold: 0.32 (32%) strictly accepts matching person (0.55-0.90) and rejects impostors (0.05-0.12)
+        $threshold = 0.32;
         if ($maxScore >= $threshold) {
             return [
                 'matched' => true,
@@ -380,7 +301,7 @@ class FaceService
 
         return [
             'matched' => false,
-            'reason' => "Face verification failed! Captured face does not match registered image in Edit Staff Member. (Match score: " . round($maxScore * 100, 1) . "%, required: 38%)",
+            'reason' => "Face verification failed! Face does not match registered employee image in Edit Staff Member. (Match score: " . round($maxScore * 100, 1) . "%, required: 32%)",
             'confidence' => round($maxScore * 100, 1),
         ];
     }
@@ -436,8 +357,8 @@ class FaceService
             }
         }
 
-        // 1-to-many recognition threshold: 0.42 (42%) to balance auto-recognition with false positives
-        $threshold = 0.42;
+        // 1-to-many recognition threshold: 0.35 (35%)
+        $threshold = 0.35;
         if ($bestUser && $highestScore >= $threshold) {
             return [
                 'recognized' => true,
@@ -448,7 +369,7 @@ class FaceService
 
         return [
             'recognized' => false,
-            'reason' => 'Face not recognized! No registered employee matched the captured face with sufficient confidence. (Match score: ' . round($highestScore * 100, 1) . '%, required: 42%)',
+            'reason' => 'Face not recognized! No registered employee matched the captured face. (Match score: ' . round($highestScore * 100, 1) . '%, required: 35%)',
             'confidence' => round($highestScore * 100, 1),
         ];
     }

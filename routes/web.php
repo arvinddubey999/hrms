@@ -33,8 +33,9 @@ Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
 Route::post('/login', [AuthController::class, 'login']);
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
-// Replies PDF export (accessible via browser with query token or session)
+// Replies PDF & Tracking Timeline export (accessible via browser with session or token)
 Route::get('/tasks/{task}/replies-pdf', [TaskController::class, 'exportRepliesPdf'])->name('tasks.replies.pdf')->whereNumber('task');
+Route::get('/tracking/timeline/export', [TrackingController::class, 'exportTimeline'])->name('tracking.timeline.export');
 
 Route::middleware('auth')->group(function () {
     Route::get('/profile-settings', [AuthController::class, 'showProfileSettings'])->name('profile.settings');
@@ -117,7 +118,6 @@ Route::middleware('auth')->group(function () {
 
     // Live Tracking & Geofences
     Route::get('/tracking/timeline', [TrackingController::class, 'timeline'])->name('tracking.timeline');
-    Route::get('/tracking/timeline/export', [TrackingController::class, 'exportTimeline'])->name('tracking.timeline.export');
     Route::get('/tracking/realtime', [TrackingController::class, 'realtime'])->name('tracking.realtime');
     Route::get('/tracking/geofences', [TrackingController::class, 'geofences'])->name('tracking.geofences');
     Route::get('/attendance/geofence-list', [TrackingController::class, 'geofences'])->name('attendance.geofence-list');

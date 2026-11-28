@@ -779,7 +779,7 @@ class EmployeeController extends Controller
         } else {
             $query->whereDate('work_date', '>=', $fromDate)->whereDate('work_date', '<=', $toDate);
         }
-        $punches = $query->orderBy('work_date', 'desc')->orderBy('punched_at', 'asc')->get();
+        $punches = $query->orderBy('work_date', 'desc')->orderBy('punched_at', 'desc')->get();
 
         return view('employees.day-modal', [
             'staff' => $employee,

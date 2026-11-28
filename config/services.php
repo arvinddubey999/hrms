@@ -37,5 +37,8 @@ return [
     'firebase' => [
         'credentials' => env('FIREBASE_CREDENTIALS'),
     ],
+    'google' => [
+        'maps_api_key' => env('GOOGLE_MAPS_API_KEY', env('GOOGLE_MAP_KEY')),
+    ],
 
 ];

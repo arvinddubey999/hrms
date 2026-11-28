@@ -218,7 +218,7 @@ class AuthController extends Controller
         }
 
         $canMarkOthers = $user->isSuperAdmin() || $user->isManager() || $user->hasPermission('attendance.mark') || $user->hasPermission('attendance.bulk');
-        $canViewEmployees = $user->isSuperAdmin() || $user->isAdmin() || $user->isManager() || $user->hasPermission('employee.view') || $user->hasPermission('employees.view') || $user->hasPermission('attendance.view');
+        $canViewEmployees = $user->isSuperAdmin() || $user->isAdmin() || $user->isManager() || $user->hasPermission('employee.view') || $user->hasPermission('employees.view');
         $canEditEmployees = $user->isSuperAdmin() || $user->isAdmin() || $user->hasPermission('employee.edit') || $user->hasPermission('employees.edit') || $user->hasPermission('employee.manage');
         $canViewTasks = $user->isSuperAdmin() || $user->hasPermission('tasks.view') || $user->hasPermission('tasks.create') || $user->hasPermission('tasks.manage');
         $canCreateTasks = $user->isSuperAdmin() || $user->hasPermission('tasks.create');

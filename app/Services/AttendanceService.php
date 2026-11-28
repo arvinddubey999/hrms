@@ -675,6 +675,33 @@ class AttendanceService
             return false;
         }
 
+        // Auto-orient based on EXIF for JPEG/JPG (mobile cameras capture rotated)
+        if (function_exists('exif_read_data') && ($mime === 'image/jpeg' || $mime === 'image/jpg')) {
+            try {
+                $exif = @exif_read_data($imagePath);
+                if (!empty($exif['Orientation'])) {
+                    switch ((int)$exif['Orientation']) {
+                        case 3:
+                            $rotated = imagerotate($img, 180, 0);
+                            if ($rotated) { imagedestroy($img); $img = $rotated; }
+                            break;
+                        case 6:
+                            $rotated = imagerotate($img, -90, 0);
+                            if ($rotated) { imagedestroy($img); $img = $rotated; }
+                            break;
+                        case 8:
+                            $rotated = imagerotate($img, 90, 0);
+                            if ($rotated) { imagedestroy($img); $img = $rotated; }
+                            break;
+                    }
+                }
+            } catch (\Throwable $e) {}
+        }
+
+        // Recalculate true width and height after orientation fix!
+        $w = imagesx($img);
+        $h = imagesy($img);
+
         imagealphablending($img, true);
         imagesavealpha($img, true);
 

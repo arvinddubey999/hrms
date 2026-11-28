@@ -51,7 +51,15 @@ class FaceService
                 $cb = 128 - 0.168736 * $r - 0.331264 * $g + 0.5 * $b;
                 $cr = 128 + 0.5 * $r - 0.418688 * $g - 0.081312 * $b;
 
-                if ($cb >= 75 && $cb <= 140 && $cr >= 128 && $cr <= 185 && $r > $b && $r > 35) {
+                // Real human skin has R > G > B with hemoglobin contrast (R - G >= 12, R - B >= 20)
+                $isSkin = ($cb >= 78 && $cb <= 135) &&
+                          ($cr >= 134 && $cr <= 180) &&
+                          ($r > $g) && ($g > $b) &&
+                          (($r - $g) >= 12) &&
+                          (($r - $b) >= 20) &&
+                          ($r >= 50 && $r <= 250);
+
+                if ($isSkin) {
                     $skinCount++;
                     $sumSkinX += $tx;
                     $sumSkinY += $ty;
@@ -60,14 +68,14 @@ class FaceService
         }
         imagedestroy($thumb);
 
-        // Center on skin cluster or face upper center
-        if ($skinCount > 20) {
-            $centerOrigX = (int)(($sumSkinX / $skinCount) * ($w / $thumbW));
-            $centerOrigY = (int)(($sumSkinY / $skinCount) * ($h / $thumbH));
-        } else {
-            $centerOrigX = (int)($w * 0.50);
-            $centerOrigY = (int)($h * 0.38);
+        // Require minimum skin cluster in upper frame (rejects ceilings, walls, floors, empty rooms)
+        if ($skinCount < 80) {
+            imagedestroy($image);
+            return ['detected' => false, 'reason' => 'No human face detected! Skin tone not found. Please position your face clearly inside the circular guide.'];
         }
+
+        $centerOrigX = (int)(($sumSkinX / $skinCount) * ($w / $thumbW));
+        $centerOrigY = (int)(($sumSkinY / $skinCount) * ($h / $thumbH));
 
         // Tightly crop a 1:1 SQUARE centered strictly on the inner face (excluding clothes/shirt/shoulders)
         $boxSize = (int)(min($w, $h) * 0.52);
@@ -92,11 +100,18 @@ class FaceService
                 $lum = (int)(0.299 * $r + 0.587 * $g + 0.114 * $b);
                 $luminances[] = $lum;
 
-                // Human skin tone in YCbCr color space
+                // Human skin tone in YCbCr color space with RGB hemoglobin check
                 $cb = 128 - 0.168736 * $r - 0.331264 * $g + 0.5 * $b;
                 $cr = 128 + 0.5 * $r - 0.418688 * $g - 0.081312 * $b;
 
-                if ($cb >= 75 && $cb <= 138 && $cr >= 128 && $cr <= 182 && $r > $b && $r > 35) {
+                $isSkin = ($cb >= 78 && $cb <= 135) &&
+                          ($cr >= 134 && $cr <= 180) &&
+                          ($r > $g) && ($g > $b) &&
+                          (($r - $g) >= 12) &&
+                          (($r - $b) >= 20) &&
+                          ($r >= 50 && $r <= 250);
+
+                if ($isSkin) {
                     $skinPixels++;
                 }
             }
@@ -112,20 +127,20 @@ class FaceService
         }
         $stdDev = sqrt($variance / $totalPixels);
 
-        // STRICT REJECTION OF NON-FACE OBJECTS (Table, Chair, Walls, Floor, Dark room)
-        if ($skinRatio < 0.20) {
+        // STRICT REJECTION OF NON-FACE OBJECTS (Table, Chair, Ceiling, Walls, Floor, Dark room)
+        if ($skinRatio < 0.32) {
             imagedestroy($faceCrop);
             imagedestroy($image);
-            return ['detected' => false, 'reason' => 'No human face detected! Skin tone not found. Please position your face clearly inside the circular guide.'];
+            return ['detected' => false, 'reason' => 'No human face detected! Insufficient facial skin detected in circle. Please face the camera directly.'];
         }
 
-        if ($stdDev < 18) {
+        if ($stdDev < 22) {
             imagedestroy($faceCrop);
             imagedestroy($image);
-            return ['detected' => false, 'reason' => 'No human face detected! The photo appears blank or lacks facial features. Please face the camera directly in good lighting.'];
+            return ['detected' => false, 'reason' => 'No human face detected! The photo appears blank or lacks facial features (eyes, nose, mouth). Please face the camera directly in good lighting.'];
         }
 
-        if ($skinRatio > 0.96 && $stdDev < 20) {
+        if ($skinRatio > 0.96 && $stdDev < 24) {
             imagedestroy($faceCrop);
             imagedestroy($image);
             return ['detected' => false, 'reason' => 'Facial features (eyes, nose, mouth) not clearly visible. Please position your face inside the circle.'];
@@ -354,8 +369,8 @@ class FaceService
             }
         }
 
-        // Verification threshold: 0.28 (28%) matches same person across different days/lighting/clothes
-        $threshold = 0.28;
+        // Verification threshold: 0.38 (38%) strictly distinguishes matching person from non-faces and impostors
+        $threshold = 0.38;
         if ($maxScore >= $threshold) {
             return [
                 'matched' => true,
@@ -365,7 +380,7 @@ class FaceService
 
         return [
             'matched' => false,
-            'reason' => "Face verification failed! Captured face does not match registered image in Edit Staff Member. (Match score: " . round($maxScore * 100, 1) . "%, required: 28%)",
+            'reason' => "Face verification failed! Captured face does not match registered image in Edit Staff Member. (Match score: " . round($maxScore * 100, 1) . "%, required: 38%)",
             'confidence' => round($maxScore * 100, 1),
         ];
     }
@@ -385,18 +400,15 @@ class FaceService
             ];
         }
 
-        $query = User::where('status', 'active')->has('faceImages')->with('faceImages');
-        if ($actor->company_id && !$actor->isSuperAdmin()) {
-            $query->where('company_id', $actor->company_id);
-        }
-
-        $staffList = $query->get();
-        if ($staffList->isEmpty()) {
-            $staffList = User::where('status', 'active')
-                ->whereNotNull('profile_photo')
-                ->where('profile_photo', '!=', '')
-                ->get();
-        }
+        $staffList = $actor->scopedEmployeesQuery()
+            ->with('faceImages')
+            ->where(function($q) {
+                $q->has('faceImages')
+                  ->orWhere(function($sq) {
+                      $sq->whereNotNull('profile_photo')->where('profile_photo', '!=', '');
+                  });
+            })
+            ->get();
 
         $bestUser = null;
         $highestScore = 0.0;
@@ -424,8 +436,8 @@ class FaceService
             }
         }
 
-        // 1-to-many recognition threshold: 0.34 (34%) to balance recognition with false positives
-        $threshold = 0.34;
+        // 1-to-many recognition threshold: 0.42 (42%) to balance auto-recognition with false positives
+        $threshold = 0.42;
         if ($bestUser && $highestScore >= $threshold) {
             return [
                 'recognized' => true,
@@ -436,7 +448,7 @@ class FaceService
 
         return [
             'recognized' => false,
-            'reason' => 'Face not recognized! No registered employee matched the captured face with sufficient confidence. (Match score: ' . round($highestScore * 100, 1) . '%, required: 34%)',
+            'reason' => 'Face not recognized! No registered employee matched the captured face with sufficient confidence. (Match score: ' . round($highestScore * 100, 1) . '%, required: 42%)',
             'confidence' => round($highestScore * 100, 1),
         ];
     }

@@ -30,11 +30,18 @@ class RequestController extends Controller
             'active_pending' => LeaveRequest::where('user_id', $user->id)->where('status', 'pending')->count() + Advance::where('user_id', $user->id)->where('status', 'pending')->count(),
         ];
 
-        // Upcoming Holidays List: Only show today and future upcoming holidays, sorted nearest first
-        $holidays = Holiday::query()
-            ->whereDate('date', '>=', now()->toDateString())
+        // Full Year & Upcoming Holidays List: includes past and upcoming holidays for current year
+        $currentYear = now('Asia/Kolkata')->year;
+        $allHolidays = Holiday::query()
+            ->whereYear('date', '>=', $currentYear - 1)
             ->orderBy('date', 'asc')
             ->get()
+            ->filter(function (Holiday $h) use ($user) {
+                return $h->isApplicableToCompany($user->company_id)
+                    && $h->isApplicableToDepartment($user->department_id)
+                    && $h->isApplicableToCategory($user->category_id);
+            })
+            ->values()
             ->map(fn (Holiday $h) => [
                 'id' => $h->id,
                 'name' => $h->name,
@@ -42,11 +49,16 @@ class RequestController extends Controller
                 'raw_date' => $h->date->toDateString(),
                 'day' => $h->date->format('l'),
                 'description' => $h->description ?: 'Company Holiday',
+                'is_past' => $h->date->toDateString() < now('Asia/Kolkata')->toDateString(),
             ]);
+
+        $upcomingHolidays = $allHolidays->filter(fn ($h) => !$h['is_past'])->values();
 
         return response()->json([
             'summary' => $leaveSummary,
-            'holidays' => $holidays,
+            'holidays' => $allHolidays,
+            'upcoming_holidays' => $upcomingHolidays,
+            'all_holidays' => $allHolidays,
         ]);
     }
 

@@ -333,5 +333,16 @@ class TrackingController extends Controller
 
         return redirect()->route('tracking.geofences')->with('ok', 'Geo-fence deleted successfully.');
     }
+
+    public function searchLocations(Request $request)
+    {
+        $q = trim((string) $request->get('q', ''));
+        if (strlen($q) < 2) {
+            return response()->json(['results' => []]);
+        }
+
+        $results = \App\Services\GeoService::searchPlaces($q);
+        return response()->json(['results' => $results]);
+    }
 }
 

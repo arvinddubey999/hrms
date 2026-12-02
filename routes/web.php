@@ -120,6 +120,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/tracking/timeline', [TrackingController::class, 'timeline'])->name('tracking.timeline');
     Route::get('/tracking/realtime', [TrackingController::class, 'realtime'])->name('tracking.realtime');
     Route::get('/tracking/geofences', [TrackingController::class, 'geofences'])->name('tracking.geofences');
+    Route::get('/tracking/locations/search', [TrackingController::class, 'searchLocations'])->name('tracking.locations.search');
     Route::get('/attendance/geofence-list', [TrackingController::class, 'geofences'])->name('attendance.geofence-list');
     Route::post('/tracking/geofences', [TrackingController::class, 'storeGeofence'])->name('tracking.geofences.store');
     Route::put('/tracking/geofences/{geofence}', [TrackingController::class, 'updateGeofence'])->name('tracking.geofences.update');

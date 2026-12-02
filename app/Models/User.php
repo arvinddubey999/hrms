@@ -247,9 +247,9 @@ class User extends Authenticatable
 
         $compIds = $this->accessibleCompanyIds();
 
-        // 1. If Admin or "View Employees" (employee.view) is granted:
+        // 1. If Admin or "View Employees" (employee.view) / "Edit Employees" (employee.edit) is granted:
         // They can see employees of their assigned company / companies
-        if ($this->isAdmin() || $this->hasPermission('employee.view')) {
+        if ($this->isAdmin() || $this->hasPermission('employee.view') || $this->hasPermission('employee.edit') || $this->hasPermission('employees.edit')) {
             if (!empty($compIds)) {
                 $query->whereIn('company_id', $compIds);
             }

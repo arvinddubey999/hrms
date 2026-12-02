@@ -34,14 +34,24 @@ class TaskController extends Controller
             'histories.user',
         ]);
 
-        $canViewAll = $user->isAdmin() || $user->isSuperAdmin() || $user->hasPermission('tasks.manage');
+        // Match web visibility rules: only Admin / Super Admin see all tasks;
+        // every other user sees tasks assigned to them, created by them, or where they are in assignees/others.
+        $canViewAll = $user->isAdmin() || $user->isSuperAdmin();
 
-        // Scope filter
-        $scope = $request->get('scope', 'all'); // 'all', 'mine', 'created'
-        if (!$canViewAll || $scope === 'mine') {
+        if (!$canViewAll) {
             $baseQuery->where(function ($q) use ($user) {
                 $q->where('assigned_to', $user->id)
                     ->orWhere('created_by', $user->id)
+                    ->orWhereHas('assignees', fn ($a) => $a->where('users.id', $user->id))
+                    ->orWhereHas('others', fn ($o) => $o->where('users.id', $user->id));
+            });
+        }
+
+        // Scope filter ('all', 'mine', 'created')
+        $scope = $request->get('scope', 'all');
+        if ($scope === 'mine') {
+            $baseQuery->where(function ($q) use ($user) {
+                $q->where('assigned_to', $user->id)
                     ->orWhereHas('assignees', fn ($a) => $a->where('users.id', $user->id))
                     ->orWhereHas('others', fn ($o) => $o->where('users.id', $user->id));
             });
@@ -133,7 +143,7 @@ class TaskController extends Controller
     public function show(Task $task)
     {
         $user = auth()->user();
-        $canManage = $user && ($user->isAdmin() || $user->isSuperAdmin() || $user->hasPermission('tasks.manage'));
+        $canManage = $user && ($user->isAdmin() || $user->isSuperAdmin());
         if (!$canManage) {
             $isAssigned = $task->assigned_to == $user->id
                 || $task->created_by == $user->id

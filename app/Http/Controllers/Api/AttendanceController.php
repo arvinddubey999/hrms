@@ -30,11 +30,18 @@ class AttendanceController extends Controller
         $target = $actor;
         $source = 'mobile';
         $skip = false;
+        $alreadyFaceVerified = false;
 
-        // 1. Manager Mode Auto-Detect: Detect employee from face scan
+        $canMarkOthers = $actor->isSuperAdmin()
+            || $actor->isManager()
+            || $actor->hasPermission('attendance.mark')
+            || $actor->hasPermission('attendance.bulk')
+            || $actor->hasPermission('employee.edit')
+            || $actor->hasPermission('employees.edit');
+
+        // 1. Manager / Authorized Staff Auto-Detect Mode: Detect employee from face scan
         if ($request->boolean('auto_detect')) {
-            $canMark = $actor->isSuperAdmin() || $actor->isManager() || $actor->hasPermission('attendance.mark') || $actor->hasPermission('attendance.bulk');
-            if (!$canMark) {
+            if (!$canMarkOthers) {
                 return response()->json(['message' => 'You do not have permission to mark attendance for other staff.'], 403);
             }
             if (!$request->hasFile('photo')) {
@@ -52,10 +59,10 @@ class AttendanceController extends Controller
             $target = $recog['user'];
             $source = 'manager';
             $skip = true;
+            $alreadyFaceVerified = true;
         } elseif (!empty($data['employee_id']) && (int)$data['employee_id'] !== $actor->id) {
-            // Manager manually selected employee
-            $canMark = $actor->isSuperAdmin() || $actor->isManager() || $actor->hasPermission('attendance.mark') || $actor->hasPermission('attendance.bulk');
-            if (!$canMark) {
+            // Authorized staff manually selected employee
+            if (!$canMarkOthers) {
                 return response()->json(['message' => 'You do not have permission to mark attendance for other staff.'], 403);
             }
             $target = User::findOrFail($data['employee_id']);
@@ -68,7 +75,7 @@ class AttendanceController extends Controller
         }
 
         // 2. Face Verification against registered "AI Selfie Verification" images
-        if ($request->hasFile('photo')) {
+        if (!$alreadyFaceVerified && $request->hasFile('photo')) {
             $ver = FaceService::verifyUserFace($target, $request->file('photo'));
             if (!$ver['matched']) {
                 return response()->json([
@@ -76,7 +83,7 @@ class AttendanceController extends Controller
                     'message' => $ver['reason'] ?? 'Face verification failed! Face does not match registered employee image in Edit Staff Member.',
                 ], 422);
             }
-        } elseif ($target->ai_selfie) {
+        } elseif (!$alreadyFaceVerified && $target->ai_selfie) {
             return response()->json([
                 'success' => false,
                 'message' => "AI Selfie Verification is enabled for {$target->displayName()}. A live face capture is required.",

@@ -509,10 +509,10 @@
                             <!-- Search Location Group (visible when Away is selected) -->
                             <div id="searchLocationGroup" style="display: none; margin-bottom: 12px; position: relative;">
                                 <div style="font-size: 12px; font-weight: 600; color: #2563eb; margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center;">
-                                    <span>Search Location / Landmark (India / Surat)</span>
-                                    <span style="font-size: 11px; font-weight: normal; color: #64748b"><i class="fa-solid fa-location-crosshairs"></i> India & Local Markets</span>
+                                    <span>Search Location / Landmark / Google Maps</span>
+                                    <span style="font-size: 11px; font-weight: normal; color: #64748b"><i class="fa-solid fa-location-crosshairs"></i> Place name or Google Maps link</span>
                                 </div>
-                                <input type="text" id="locationSearchInput" class="modal-form-input" placeholder="Type market, landmark, or area (e.g. Kohinoor Market, Ring Road, Surat)..." oninput="searchLocationQuery(this.value)">
+                                <input type="text" id="locationSearchInput" class="modal-form-input" placeholder="Type place (e.g. Happy Excelencia, SNS Atria) or paste Google Maps URL..." oninput="searchLocationQuery(this.value)">
                                 <div id="locationSuggestList" style="position: absolute; top: 100%; left: 0; right: 0; background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; box-shadow: 0 10px 25px rgba(0,0,0,0.18); max-height: 220px; overflow-y: auto; z-index: 1000; display: none;"></div>
                             </div>
 
@@ -825,14 +825,16 @@
     }
 
     const SURAT_LANDMARKS = [
-        { title: 'Happy Residency (Vesu)', address: 'Udhana - Magdalla Rd, opp. Safal Square, Vesu, Surat, Gujarat 395007', lat: '21.146406', lon: '72.763138', keywords: ['happy residency', 'happy residency vesu', 'safal square', 'vesu', 'happy', 'residency'] },
-        { title: 'Happy Residency (Amroli)', address: 'Kosad - Amroli Rd, Amroli, Surat, Gujarat 394107', lat: '21.248300', lon: '72.859600', keywords: ['happy residency', 'happy residency amroli', 'amroli', 'happy', 'residency'] },
-        { title: 'Happy Home Residency (Pal)', address: 'Pal Gam Road, Near Gaurav Path, Pal, Surat, Gujarat 394510', lat: '21.196500', lon: '72.768200', keywords: ['happy home residency', 'happy residency pal', 'happy', 'pal', 'residency'] },
-        { title: 'Happy Home Residency (Vesu)', address: 'VIP Road, Vesu, Surat, Gujarat 395007', lat: '21.149200', lon: '72.774500', keywords: ['happy home residency vesu', 'happy residency', 'vesu', 'vip road'] },
-        { title: 'Happy Residency (Adajan)', address: 'Anand Mahal Road, Adajan, Surat, Gujarat 395009', lat: '21.195000', lon: '72.793000', keywords: ['happy residency adajan', 'happy residency', 'adajan', 'anand mahal'] },
-        { title: 'Happy Residency (Dindoli)', address: 'Kharwasa Road, Dindoli, Surat, Gujarat 394210', lat: '21.142000', lon: '72.871000', keywords: ['happy residency dindoli', 'happy residency', 'dindoli'] },
-        { title: 'Happy Elegance', address: 'Vesu Main Road, Vesu, Surat, Gujarat 395007', lat: '21.148500', lon: '72.772500', keywords: ['happy elegance', 'vesu', 'happy'] },
-        { title: 'Happy Goldmines', address: 'Near V.I.P. Road, Vesu, Surat, Gujarat 395007', lat: '21.142000', lon: '72.781000', keywords: ['happy goldmines', 'vesu', 'happy'] },
+        { title: 'Happy Excelencia', address: 'Maharana Pratap Road, near SNS Atria, Vesu, Rundh, Surat, Gujarat 395007', lat: '21.146306', lon: '72.768614', keywords: ['happy excelencia', 'happy excellencia', 'happy excellence', 'sns atria', 'maharana pratap road', 'rundh', 'vesu'] },
+        { title: 'SNS Atria', address: 'Maharana Pratap Road, Vesu, Surat, Gujarat 395007', lat: '21.147378', lon: '72.768664', keywords: ['sns atria', 'atria vesu'] },
+        { title: 'Happy Residency (Vesu)', address: 'Udhana - Magdalla Rd, opp. Safal Square, Vesu, Surat, Gujarat 395007', lat: '21.146406', lon: '72.763138', keywords: ['happy residency', 'happy residency vesu', 'safal square'] },
+        { title: 'Happy Residency (Amroli)', address: 'Kosad - Amroli Rd, Amroli, Surat, Gujarat 394107', lat: '21.248300', lon: '72.859600', keywords: ['happy residency', 'happy residency amroli', 'amroli'] },
+        { title: 'Happy Home Residency (Pal)', address: 'Pal Gam Road, Near Gaurav Path, Pal, Surat, Gujarat 394510', lat: '21.196500', lon: '72.768200', keywords: ['happy home residency', 'happy residency pal'] },
+        { title: 'Happy Home Residency (Vesu)', address: 'VIP Road, Vesu, Surat, Gujarat 395007', lat: '21.149200', lon: '72.774500', keywords: ['happy home residency vesu', 'happy home residency'] },
+        { title: 'Happy Residency (Adajan)', address: 'Anand Mahal Road, Adajan, Surat, Gujarat 395009', lat: '21.195000', lon: '72.793000', keywords: ['happy residency adajan', 'happy residency'] },
+        { title: 'Happy Residency (Dindoli)', address: 'Kharwasa Road, Dindoli, Surat, Gujarat 394210', lat: '21.142000', lon: '72.871000', keywords: ['happy residency dindoli', 'happy residency'] },
+        { title: 'Happy Elegance', address: 'Vesu Main Road, Vesu, Surat, Gujarat 395007', lat: '21.148500', lon: '72.772500', keywords: ['happy elegance'] },
+        { title: 'Happy Goldmines', address: 'Near V.I.P. Road, Vesu, Surat, Gujarat 395007', lat: '21.142000', lon: '72.781000', keywords: ['happy goldmines'] },
         { title: 'Kohinoor Textile Market', address: 'Ring Road, Sahara Darwaja, Begumpura, Surat, Gujarat 395002', lat: '21.191200', lon: '72.846800', keywords: ['kohinoor', 'kohinoor market', 'kohinoor textile market', 'textile market', 'ring road', 'sahara darwaja'] },
         { title: 'Kohinoor AC Market', address: 'Opp. JJ Market, Ring Road, Surat, Gujarat 395002', lat: '21.191800', lon: '72.847500', keywords: ['kohinoor', 'kohinoor ac market', 'kohinoor market', 'ring road'] },
         { title: 'Millennium Textile Market', address: 'Ring Road, Sahara Darwaja, Surat, Gujarat 395002', lat: '21.192500', lon: '72.848200', keywords: ['millennium', 'millennium market', 'ring road'] },
@@ -865,6 +867,33 @@
         { title: 'Saroli Textile Hub', address: 'Saroli, Surat, Gujarat 395010', lat: '21.197000', lon: '72.879000', keywords: ['saroli', 'saroli market'] }
     ];
 
+    function scoreQueryMatch(queryLower, title, label) {
+        const t = (title || '').toLowerCase();
+        const l = (label || '').toLowerCase();
+        const combined = t + ' ' + l;
+        const words = queryLower.split(/\s+/).filter(w => w.length > 1);
+        let score = 0;
+
+        if (t === queryLower) score += 4000;
+        else if (t.startsWith(queryLower)) score += 3200;
+        else if (t.includes(queryLower)) score += 2500;
+        else if (combined.includes(queryLower)) score += 1800;
+
+        if (words.length > 0) {
+            let matchedInTitle = 0;
+            let matchedAny = 0;
+            words.forEach(w => {
+                if (t.includes(w)) matchedInTitle++;
+                if (combined.includes(w)) matchedAny++;
+                // Mild prefix match (e.g. excelencia <-> excellen)
+                else if (w.length >= 5 && combined.includes(w.substring(0, 5))) matchedAny += 0.6;
+            });
+            score += matchedInTitle * 900 + matchedAny * 600;
+            if (matchedAny >= words.length) score += 1200;
+        }
+        return score;
+    }
+
     let suggestTimeout = null;
     function searchLocationQuery(query) {
         clearTimeout(suggestTimeout);
@@ -875,100 +904,97 @@
         }
 
         suggestTimeout = setTimeout(async () => {
-            const q = query.trim().toLowerCase();
-            list.innerHTML = '<div style="padding:10px 14px;font-size:12px;color:#64748b"><i class="fa-solid fa-spinner fa-spin" style="color:#2563eb;margin-right:6px"></i> Searching Surat markets & Indian places for "' + escapeHtml(query) + '"...</div>';
+            const rawQ = query.trim();
+            const q = rawQ.toLowerCase();
+            list.innerHTML = '<div style="padding:10px 14px;font-size:12px;color:#64748b"><i class="fa-solid fa-spinner fa-spin" style="color:#2563eb;margin-right:6px"></i> Searching Google / Maps & Indian places for "' + escapeHtml(rawQ) + '"...</div>';
             list.style.display = 'block';
 
             let items = [];
 
-            // 0. Coordinates match (e.g. "21.1464, 72.7631")
-            const coordMatch = query.match(/([-+]?[0-9]*\.?[0-9]+)\s*,\s*([-+]?[0-9]*\.?[0-9]+)/);
+            // 0. Google Maps URL or raw coordinates match (e.g. ".../@21.1463,72.7686..." or "21.1464, 72.7631")
+            const gMapUrlMatch = rawQ.match(/@([-+]?[0-9]*\.?[0-9]+),([-+]?[0-9]*\.?[0-9]+)/) || rawQ.match(/[?&](?:q|ll|query)=([-+]?[0-9]*\.?[0-9]+),([-+]?[0-9]*\.?[0-9]+)/);
+            const coordMatch = gMapUrlMatch || rawQ.match(/^\s*([-+]?[0-9]*\.?[0-9]+)\s*,\s*([-+]?[0-9]*\.?[0-9]+)\s*$/);
             if (coordMatch) {
                 const cLat = parseFloat(coordMatch[1]).toFixed(6);
                 const cLon = parseFloat(coordMatch[2]).toFixed(6);
                 items.push({
                     lat: cLat,
                     lon: cLon,
-                    title: `Coordinates: ${cLat}, ${cLon}`,
+                    title: gMapUrlMatch ? `Google Maps Pin (${cLat}, ${cLon})` : `Coordinates: ${cLat}, ${cLon}`,
                     label: `Exact GPS: Latitude ${cLat}, Longitude ${cLon}`,
                     isSuratVerified: true,
-                    priorityScore: 2000
+                    priorityScore: 9000
                 });
             }
 
-            // 1. SURAT VERIFIED LOCAL CATALOG SEARCH (Priority #1)
+            // 1. Local Surat catalog (strict word/phrase match only - prevents unrelated "Happy Residency" hijacking "Happy Excelencia")
             const queryWords = q.split(/\s+/).filter(w => w.length > 1);
             SURAT_LANDMARKS.forEach(lm => {
                 const titleLower = lm.title.toLowerCase();
                 const addrLower = lm.address.toLowerCase();
                 const haystack = (titleLower + ' ' + addrLower + ' ' + lm.keywords.join(' ')).toLowerCase();
-                const matchesKeyword = lm.keywords.some(k => q.includes(k) || k.includes(q));
+                const matchesPhrase = titleLower.includes(q) || addrLower.includes(q) || lm.keywords.some(k => k === q || q === k || (q.length >= 6 && k.includes(q)));
                 const allWordsMatch = queryWords.length > 0 && queryWords.every(w => haystack.includes(w));
-                if (titleLower.includes(q) || addrLower.includes(q) || matchesKeyword || allWordsMatch) {
+                if (matchesPhrase || allWordsMatch) {
+                    const rel = scoreQueryMatch(q, lm.title, lm.address);
                     items.push({
                         lat: lm.lat,
                         lon: lm.lon,
                         title: lm.title,
                         label: lm.address,
                         isSuratVerified: true,
-                        priorityScore: 1000
+                        priorityScore: rel + 500
                     });
                 }
             });
 
-            // 2. OpenStreetMap Nominatim strictly filtered for India and Surat
+            // 2. Backend Multi-Engine Place Search (Google Places API + ArcGIS World Geocoder + Photon + Nominatim)
             try {
-                const nomSuratUrl = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&viewbox=72.65,21.05,73.05,21.35&bounded=0&q=${encodeURIComponent(query + ' Surat')}&limit=8&addressdetails=1`;
-                const sRes = await fetch(nomSuratUrl);
-                if (sRes.ok) {
-                    const data = await sRes.json();
-                    if (Array.isArray(data)) {
-                        data.forEach(r => {
-                            const label = r.display_name || '';
-                            const labelLower = label.toLowerCase();
-                            // Reject foreign results immediately
-                            if (labelLower.includes('bangladesh') || labelLower.includes('pakistan') || labelLower.includes('dhaka')) {
-                                return;
-                            }
-                            const isSurat = labelLower.includes('surat');
-                            const isGujarat = labelLower.includes('gujarat');
+                const apiUrl = `{{ route('tracking.locations.search') }}?q=${encodeURIComponent(rawQ)}`;
+                const apiRes = await fetch(apiUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+                if (apiRes.ok) {
+                    const apiJson = await apiRes.json();
+                    if (Array.isArray(apiJson.results)) {
+                        apiJson.results.forEach(r => {
+                            const rel = scoreQueryMatch(q, r.title, r.label);
+                            const geoBonus = r.isSuratVerified ? 350 : 0;
+                            const srcBonus = r.source === 'google' ? 400 : 150;
                             items.push({
-                                lat: parseFloat(r.lat).toFixed(6),
-                                lon: parseFloat(r.lon).toFixed(6),
-                                title: r.display_name.split(',')[0] || r.display_name,
-                                label: r.display_name,
-                                isSuratVerified: isSurat,
-                                priorityScore: isSurat ? 900 : (isGujarat ? 400 : 100)
+                                lat: String(r.lat),
+                                lon: String(r.lon),
+                                title: r.title || rawQ,
+                                label: r.label || '',
+                                isSuratVerified: !!r.isSuratVerified,
+                                priorityScore: rel + geoBonus + srcBonus
                             });
                         });
                     }
                 }
             } catch (e) {}
 
-            // 3. Fallback Nominatim query without appending 'Surat' if still few items
-            if (items.length < 5) {
+            // 3. Direct OpenStreetMap Nominatim fallback if needed
+            if (items.length < 4) {
                 try {
-                    const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&q=${encodeURIComponent(query)}&limit=8&addressdetails=1`;
-                    const nRes = await fetch(nomUrl);
-                    if (nRes.ok) {
-                        const data = await nRes.json();
+                    const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&viewbox=72.65,21.05,73.05,21.35&bounded=0&q=${encodeURIComponent(rawQ)}&limit=6&addressdetails=1`;
+                    const sRes = await fetch(nomUrl);
+                    if (sRes.ok) {
+                        const data = await sRes.json();
                         if (Array.isArray(data)) {
                             data.forEach(r => {
                                 const label = r.display_name || '';
                                 const labelLower = label.toLowerCase();
-                                // Strictly reject foreign countries
                                 if (labelLower.includes('bangladesh') || labelLower.includes('pakistan') || labelLower.includes('dhaka')) {
                                     return;
                                 }
+                                const title = label.split(',')[0] || label;
                                 const isSurat = labelLower.includes('surat');
-                                const isGujarat = labelLower.includes('gujarat');
                                 items.push({
                                     lat: parseFloat(r.lat).toFixed(6),
                                     lon: parseFloat(r.lon).toFixed(6),
-                                    title: r.display_name.split(',')[0] || r.display_name,
-                                    label: r.display_name,
+                                    title: title,
+                                    label: label,
                                     isSuratVerified: isSurat,
-                                    priorityScore: isSurat ? 900 : (isGujarat ? 400 : 100)
+                                    priorityScore: scoreQueryMatch(q, title, label) + (isSurat ? 300 : 50)
                                 });
                             });
                         }
@@ -976,53 +1002,17 @@
                 } catch (e) {}
             }
 
-            // 4. Photon Geocoder API (indexes POIs, residential complexes, societies & landmarks)
-            if (items.length < 8) {
-                try {
-                    const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(query + ' Surat')}&lat=21.17&lon=72.83&limit=8`;
-                    const pRes = await fetch(photonUrl);
-                    if (pRes.ok) {
-                        const pData = await pRes.json();
-                        if (pData && pData.features) {
-                            pData.features.forEach(f => {
-                                const p = f.properties || {};
-                                const geom = f.geometry || {};
-                                if (p.countrycode === 'IN' || !p.countrycode) {
-                                    const title = p.name || p.street || query;
-                                    const fullParts = [p.name, p.street, p.district, p.city, p.state, p.postcode, 'India'].filter(Boolean);
-                                    const fullLabel = Array.from(new Set(fullParts)).join(', ');
-                                    const isSurat = fullLabel.toLowerCase().includes('surat');
-                                    const isGujarat = fullLabel.toLowerCase().includes('gujarat');
-                                    if (geom.coordinates && geom.coordinates.length >= 2) {
-                                        items.push({
-                                            lat: parseFloat(geom.coordinates[1]).toFixed(6),
-                                            lon: parseFloat(geom.coordinates[0]).toFixed(6),
-                                            title: title,
-                                            label: fullLabel,
-                                            isSuratVerified: isSurat,
-                                            priorityScore: isSurat ? 950 : (isGujarat ? 450 : 80)
-                                        });
-                                    }
-                                }
-                            });
-                        }
-                    }
-                } catch (e) {}
-            }
-
-            // Deduplicate items based on coordinates and sort by priorityScore (Surat top)
+            // Deduplicate items based on coordinates and sort by highest query relevance score first
+            items.sort((a, b) => (b.priorityScore || 0) - (a.priorityScore || 0));
             const uniqueItems = [];
             const seen = new Set();
             items.forEach(it => {
-                const key = it.lat.substring(0, 6) + '_' + it.lon.substring(0, 6);
+                const key = parseFloat(it.lat).toFixed(4) + '_' + parseFloat(it.lon).toFixed(4) + '_' + (it.title || '').toLowerCase().substring(0, 12);
                 if (!seen.has(key)) {
                     seen.add(key);
                     uniqueItems.push(it);
                 }
             });
-
-            // Strict sort: Surat #1, then Gujarat, then rest of India
-            uniqueItems.sort((a, b) => (b.priorityScore || 0) - (a.priorityScore || 0));
 
             list.innerHTML = '';
             if (uniqueItems.length > 0) {

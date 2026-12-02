@@ -231,6 +231,180 @@ class GeoService
         }
     }
 
+    /**
+     * Search places/buildings/markets/societies across Google Places (if API key configured),
+     * ArcGIS World Geocoder, Photon, and OpenStreetMap Nominatim with spelling-variant support.
+     */
+    public static function searchPlaces(string $query): array
+    {
+        $q = trim($query);
+        if (strlen($q) < 2) {
+            return [];
+        }
+
+        $results = [];
+
+        // 0. Parse pasted Google Maps URL or raw coordinates (e.g. .../@21.1463055,72.7686142,... or "21.1463, 72.7686")
+        if (preg_match('/@([-+]?\d+(?:\.\d+)?),([-+]?\d+(?:\.\d+)?)/', $q, $m)
+            || preg_match('/[?&](?:q|ll|query)=([-+]?\d+(?:\.\d+)?),([-+]?\d+(?:\.\d+)?)/', $q, $m)
+            || preg_match('/^\s*([-+]?\d+(?:\.\d+)?)\s*,\s*([-+]?\d+(?:\.\d+)?)\s*$/', $q, $m)) {
+            $pLat = round((float)$m[1], 6);
+            $pLng = round((float)$m[2], 6);
+            $resolved = self::reverseGeocode($pLat, $pLng, true) ?: "Coordinates {$pLat}, {$pLng}";
+            $results[] = [
+                'lat' => number_format($pLat, 6, '.', ''),
+                'lon' => number_format($pLng, 6, '.', ''),
+                'title' => Str::before($resolved, ',') ?: 'Pinned Google Maps Location',
+                'label' => $resolved,
+                'source' => 'google_pin',
+                'isSuratVerified' => stripos($resolved, 'surat') !== false,
+                'baseScore' => 5000,
+            ];
+            return $results;
+        }
+
+        $cacheKey = 'place_search_v1_' . md5(strtolower($q));
+        try {
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached)) {
+                return $cached;
+            }
+        } catch (\Throwable $e) {}
+
+        // 1. Google Places Text Search / Autocomplete (when GOOGLE_MAPS_API_KEY is configured)
+        $googleKey = config('services.google.maps_api_key') ?: env('GOOGLE_MAPS_API_KEY') ?: env('GOOGLE_MAP_KEY');
+        if (!empty($googleKey)) {
+            try {
+                $gQuery = stripos($q, 'india') === false ? $q . ', Surat, Gujarat, India' : $q;
+                $gUrl = 'https://maps.googleapis.com/maps/api/place/textsearch/json?query=' . urlencode($gQuery) . '&location=21.1702,72.8311&radius=50000&key=' . urlencode($googleKey);
+                $gJson = self::fetchJson($gUrl);
+                foreach ($gJson['results'] ?? [] as $item) {
+                    $gLat = $item['geometry']['location']['lat'] ?? null;
+                    $gLng = $item['geometry']['location']['lng'] ?? null;
+                    if ($gLat !== null && $gLng !== null) {
+                        $addr = $item['formatted_address'] ?? '';
+                        $results[] = [
+                            'lat' => number_format((float)$gLat, 6, '.', ''),
+                            'lon' => number_format((float)$gLng, 6, '.', ''),
+                            'title' => $item['name'] ?? $q,
+                            'label' => $addr,
+                            'source' => 'google',
+                            'isSuratVerified' => stripos($addr, 'surat') !== false,
+                            'baseScore' => 1500,
+                        ];
+                    }
+                }
+            } catch (\Throwable $e) {}
+        }
+
+        // Build spelling variants for common Indian transliteration differences (e.g. excelencia <-> excellence)
+        $queriesToTry = [$q];
+        $variant = str_ireplace(['excelencia', 'excellencia', 'residency', 'complex'], ['excellence', 'excellence', 'residency', 'complex'], $q);
+        if (strcasecmp($variant, $q) !== 0) {
+            $queriesToTry[] = $variant;
+        }
+        $ciaVariant = preg_replace('/cia\b/i', 'ce', $q);
+        if ($ciaVariant && strcasecmp($ciaVariant, $q) !== 0 && !in_array($ciaVariant, $queriesToTry, true)) {
+            $queriesToTry[] = $ciaVariant;
+        }
+
+        // 2. ArcGIS World Geocoder (rich POI/apartment/market/society coverage in India without requiring an API key)
+        foreach ($queriesToTry as $tryQ) {
+            try {
+                $sUrl = 'https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/suggest?text=' . urlencode($tryQ) . '&location=72.8311,21.1702&countryCode=IND&maxSuggestions=6&f=json';
+                $sJson = self::fetchJson($sUrl);
+                $suggestions = $sJson['suggestions'] ?? [];
+                foreach (array_slice($suggestions, 0, 5) as $sug) {
+                    if (empty($sug['magicKey']) || !empty($sug['isCollection'])) {
+                        continue;
+                    }
+                    $fUrl = 'https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?magicKey=' . urlencode($sug['magicKey']) . '&maxLocations=1&f=json';
+                    $fJson = self::fetchJson($fUrl);
+                    $cand = $fJson['candidates'][0] ?? null;
+                    if ($cand && isset($cand['location']['y'], $cand['location']['x'])) {
+                        $fullAddr = $sug['text'] ?? $cand['address'] ?? $tryQ;
+                        $title = trim(Str::before($fullAddr, ',')) ?: $tryQ;
+                        $results[] = [
+                            'lat' => number_format((float)$cand['location']['y'], 6, '.', ''),
+                            'lon' => number_format((float)$cand['location']['x'], 6, '.', ''),
+                            'title' => $title,
+                            'label' => $fullAddr,
+                            'source' => 'arcgis',
+                            'isSuratVerified' => stripos($fullAddr, 'surat') !== false,
+                            'baseScore' => 1100,
+                        ];
+                    }
+                }
+            } catch (\Throwable $e) {}
+        }
+
+        // 3. Photon Komoot (OpenStreetMap POIs biased toward Surat, without corrupting non-Surat queries)
+        foreach ($queriesToTry as $tryQ) {
+            try {
+                $pUrl = 'https://photon.komoot.io/api/?q=' . urlencode($tryQ) . '&lat=21.1702&lon=72.8311&limit=6';
+                $pJson = self::fetchJson($pUrl);
+                foreach ($pJson['features'] ?? [] as $f) {
+                    $p = $f['properties'] ?? [];
+                    $coords = $f['geometry']['coordinates'] ?? [];
+                    if (count($coords) < 2) {
+                        continue;
+                    }
+                    if (!empty($p['countrycode']) && strtoupper($p['countrycode']) !== 'IN') {
+                        continue;
+                    }
+                    $parts = array_values(array_unique(array_filter([
+                        $p['name'] ?? null,
+                        $p['street'] ?? null,
+                        $p['district'] ?? null,
+                        $p['city'] ?? null,
+                        $p['state'] ?? null,
+                        $p['postcode'] ?? null,
+                        'India',
+                    ])));
+                    $fullLabel = implode(', ', $parts);
+                    $results[] = [
+                        'lat' => number_format((float)$coords[1], 6, '.', ''),
+                        'lon' => number_format((float)$coords[0], 6, '.', ''),
+                        'title' => $p['name'] ?? $p['street'] ?? $tryQ,
+                        'label' => $fullLabel,
+                        'source' => 'photon',
+                        'isSuratVerified' => stripos($fullLabel, 'surat') !== false,
+                        'baseScore' => 950,
+                    ];
+                }
+            } catch (\Throwable $e) {}
+        }
+
+        // 4. OpenStreetMap Nominatim (India)
+        try {
+            $nUrl = 'https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&viewbox=72.65,21.05,73.05,21.35&bounded=0&q=' . urlencode($q) . '&limit=6&addressdetails=1';
+            $nJson = self::fetchJson($nUrl);
+            if (is_array($nJson)) {
+                foreach ($nJson as $r) {
+                    $disp = $r['display_name'] ?? '';
+                    if (!$disp) continue;
+                    $results[] = [
+                        'lat' => number_format((float)$r['lat'], 6, '.', ''),
+                        'lon' => number_format((float)$r['lon'], 6, '.', ''),
+                        'title' => trim(Str::before($disp, ',')) ?: $disp,
+                        'label' => $disp,
+                        'source' => 'nominatim',
+                        'isSuratVerified' => stripos($disp, 'surat') !== false,
+                        'baseScore' => 850,
+                    ];
+                }
+            }
+        } catch (\Throwable $e) {}
+
+        if (!empty($results)) {
+            try {
+                Cache::put($cacheKey, $results, 3600);
+            } catch (\Throwable $e) {}
+        }
+
+        return $results;
+    }
+
     protected static function fetchJson(string $url): ?array
     {
         if (function_exists('curl_init')) {

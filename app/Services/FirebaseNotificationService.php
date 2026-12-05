@@ -51,20 +51,28 @@ class FirebaseNotificationService
                 self::sendFcmV1Message(array_merge(['topic' => 'user_' . $employee->id], $basePayload));
             }
 
-            // 2. Send directly to active managers & admins with registered tokens (avoid duplicates)
-            $managerTokens = User::whereNotNull('fcm_token')
+            // 2. Send strictly to active Admins / Super Admins (matching the employee's company scope, never regular staff!)
+            $adminTokens = User::where('status', 'active')
+                ->whereNotNull('fcm_token')
                 ->where('fcm_token', '!=', '')
                 ->where('id', '!=', $employee->id)
-                ->where(function ($q) {
-                    $q->whereIn('role', ['admin', 'super admin', 'superadmin', 'manager'])
-                      ->orWhereJsonContains('permissions', 'attendance.view')
-                      ->orWhereJsonContains('permissions', 'attendance.mark');
+                ->get()
+                ->filter(function (User $u) use ($employee) {
+                    if (!$u->isAdmin() && !$u->isSuperAdmin()) {
+                        return false;
+                    }
+                    if ($u->isSuperAdmin()) {
+                        return true;
+                    }
+                    $compIds = $u->accessibleCompanyIds();
+                    return empty($employee->company_id) || empty($compIds) || in_array((int)$employee->company_id, $compIds, true);
                 })
                 ->pluck('fcm_token')
                 ->unique()
+                ->reject(fn ($t) => !empty($employee->fcm_token) && $t === $employee->fcm_token)
                 ->toArray();
 
-            foreach ($managerTokens as $token) {
+            foreach ($adminTokens as $token) {
                 self::sendFcmV1Message(array_merge(['token' => $token], $basePayload));
             }
 

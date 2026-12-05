@@ -461,6 +461,7 @@ class AttendanceController extends Controller
         }
 
         if ($user) {
+            User::where('id', '!=', $user->id)->where('fcm_token', $token)->update(['fcm_token' => null]);
             $user->fcm_token = $token;
             $user->save();
 

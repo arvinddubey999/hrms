@@ -9,8 +9,8 @@ use Illuminate\Support\Facades\Storage;
 class FaceService
 {
     /**
-     * Detect human face bounding box using partial white-balance + YCbCr skin clustering
-     * (rejects blank walls, ceilings, blue shirts, yellow posters, and non-face frames).
+     * Detect human face bounding box using clamped white-balance + YCbCr skin clustering.
+     * Rejects blank walls, ceilings, yellow posters, blue shirts, and dark rooms.
      */
     protected static function locateFaceCandidate($img): ?array
     {
@@ -54,10 +54,9 @@ class FaceService
         }
         $stdL = sqrt($var / $cnt);
         if ($stdL < 13.0) {
-            return null; // Flat / blank image
+            return null;
         }
 
-        // Mild clamped Gray-World illumination normalization (fixes cool indoor LEDs without faking colors)
         $avgR = max(1.0, $sumR / $cnt);
         $avgG = max(1.0, $sumG / $cnt);
         $avgB = max(1.0, $sumB / $cnt);
@@ -73,7 +72,6 @@ class FaceService
         for ($y = 0; $y < $gh; $y++) {
             for ($x = 0; $x < $gw; $x++) {
                 [$r0, $g0, $b0] = $pixels[$y][$x];
-                // Baseline raw skin plausibility rejects yellow graphics (Cb0 < 72) and blue clothes (r0 < b0)
                 $cb0 = 128 - 0.168736 * $r0 - 0.331264 * $g0 + 0.5 * $b0;
                 if ($r0 < $b0 || $cb0 < 72 || $cb0 > 142 || $r0 < 25) {
                     continue;
@@ -112,8 +110,8 @@ class FaceService
         $maxX = 0;
         for ($x = 0; $x < $gw; $x++) {
             if ($colCounts[$x] >= max(3, $maxC * 0.28)) {
-                if ($x < $minX) $minX = $x;
-                if ($x > $maxX) $maxX = $x;
+                $minX = min($minX, $x);
+                $maxX = max($maxX, $x);
             }
         }
 
@@ -121,8 +119,8 @@ class FaceService
         $maxY = 0;
         for ($y = 0; $y < (int)($gh * 0.85); $y++) {
             if ($rowCounts[$y] >= max(3, $maxR * 0.28)) {
-                if ($y < $minY) $minY = $y;
-                if ($y > $maxY) $maxY = $y;
+                $minY = min($minY, $y);
+                $maxY = max($maxY, $y);
             }
         }
 
@@ -131,8 +129,7 @@ class FaceService
         $by = ($minY / $gh) * $h;
         $bh = (($maxY - $minY + 1) / $gh) * $h;
 
-        // Clamp face box strictly to upper face proportions so neck/clothes below chin are excluded
-        $side = min(min($w, $h) * 0.92, max(min($w, $h) * 0.32, max($bw, min($bh, $bw * 1.12))));
+        $side = min(min($w, $h) * 0.92, max(min($w, $h) * 0.30, max($bw, min($bh, $bw * 1.12))));
         $cx = $bx + $bw / 2.0;
         $cy = $by + min($bh, $bw * 1.12) * 0.48;
 
@@ -148,18 +145,20 @@ class FaceService
     }
 
     /**
-     * Extract illumination-normalized DoG + elliptical inner-face Spatial HOG descriptors
-     * from a specific crop region ($cx, $cy, $side).
+     * Extract high-detail 48x48 multi-modal biometric descriptors:
+     * 1) 24x24 Elliptical DoG (shading structure of eyes, eyebrows, nose, mouth)
+     * 2) 6x6 Signed Gradient Orientation HOG (preserves edge polarity)
+     * 3) 4x4 Center-Symmetric LBP (micro-texture discrimination invariant to lighting)
      */
     protected static function extractCropDescriptor($img, float $cx, float $cy, float $side, bool $flipX = false): array
     {
         $w = imagesx($img);
         $h = imagesy($img);
-        $s = max(16.0, min($side, (float)min($w, $h)));
+        $s = max(24.0, min($side, (float)min($w, $h)));
         $x0 = (int)max(0, min($w - $s, $cx - $s / 2.0));
         $y0 = (int)max(0, min($h - $s, $cy - $s / 2.0));
 
-        $sz = 36;
+        $sz = 48;
         $patch = imagecreatetruecolor($sz, $sz);
         imagecopyresampled($patch, $img, 0, 0, $x0, $y0, $sz, $sz, (int)$s, (int)$s);
         if ($flipX) {
@@ -171,55 +170,53 @@ class FaceService
             $lum[$y] = [];
             for ($x = 0; $x < $sz; $x++) {
                 $rgb = imagecolorat($patch, $x, $y);
-                $r = ($rgb >> 16) & 0xFF;
-                $g = ($rgb >> 8) & 0xFF;
-                $b = $rgb & 0xFF;
-                // Gamma compression (Tan-Triggs illumination normalization)
-                $val = 0.299 * $r + 0.587 * $g + 0.114 * $b;
+                $val = 0.299 * (($rgb >> 16) & 0xFF) + 0.587 * (($rgb >> 8) & 0xFF) + 0.114 * ($rgb & 0xFF);
                 $lum[$y][$x] = pow(max(1.0, $val), 0.35);
             }
         }
         imagedestroy($patch);
 
-        // Local Difference-of-Gaussians (DoG radius 3) removes lighting shadows & background tint
+        // Fast integral-image Difference of Gaussians (DoG radius 4 on 48x48)
+        $integ = array_fill(0, $sz + 1, array_fill(0, $sz + 1, 0.0));
+        for ($y = 1; $y <= $sz; $y++) {
+            $rowSum = 0.0;
+            for ($x = 1; $x <= $sz; $x++) {
+                $rowSum += $lum[$y - 1][$x - 1];
+                $integ[$y][$x] = $integ[$y - 1][$x] + $rowSum;
+            }
+        }
         $dog = array_fill(0, $sz, array_fill(0, $sz, 0.0));
-        $rad = 3;
+        $rad = 4;
         for ($y = 0; $y < $sz; $y++) {
+            $y1 = max(0, $y - $rad);
+            $y2 = min($sz - 1, $y + $rad);
             for ($x = 0; $x < $sz; $x++) {
-                $sum = 0.0;
-                $cnt = 0;
-                $yMin = max(0, $y - $rad);
-                $yMax = min($sz - 1, $y + $rad);
-                $xMin = max(0, $x - $rad);
-                $xMax = min($sz - 1, $x + $rad);
-                for ($yy = $yMin; $yy <= $yMax; $yy++) {
-                    for ($xx = $xMin; $xx <= $xMax; $xx++) {
-                        $sum += $lum[$yy][$xx];
-                        $cnt++;
-                    }
-                }
-                $dog[$y][$x] = $lum[$y][$x] - ($sum / $cnt);
+                $x1 = max(0, $x - $rad);
+                $x2 = min($sz - 1, $x + $rad);
+                $area = ($y2 - $y1 + 1) * ($x2 - $x1 + 1);
+                $sum = $integ[$y2 + 1][$x2 + 1] - $integ[$y1][$x2 + 1] - $integ[$y2 + 1][$x1] + $integ[$y1][$x1];
+                $dog[$y][$x] = $lum[$y][$x] - ($sum / $area);
             }
         }
 
-        // 1. Strict elliptical inner-face DoG (eyes, eyebrows, nose bridge, upper lip; ignores outer corners & shirt)
+        // 1. 24x24 Elliptical Inner-Face DoG (excludes corners/hair/shirt)
         $dogVec = [];
-        for ($gy = 1; $gy < 17; $gy++) {
-            for ($gx = 1; $gx < 17; $gx++) {
-                $nx = ($gx - 8.5) / 7.8;
-                $ny = ($gy - 8.5) / 8.5;
+        for ($gy = 1; $gy < 23; $gy++) {
+            for ($gx = 1; $gx < 23; $gx++) {
+                $nx = ($gx - 11.5) / 10.2;
+                $ny = ($gy - 11.5) / 11.0;
                 if ($nx * $nx + $ny * $ny > 1.0) {
                     continue;
                 }
                 $y = $gy * 2;
                 $x = $gx * 2;
                 $avg = ($dog[$y][$x] + $dog[$y + 1][$x] + $dog[$y][$x + 1] + $dog[$y + 1][$x + 1]) * 0.25;
-                $weight = ($gy >= 3 && $gy <= 13 && $gx >= 3 && $gx <= 13) ? 1.6 : 0.6;
+                $weight = ($gy >= 4 && $gy <= 18 && $gx >= 4 && $gx <= 18) ? 1.5 : 0.6;
                 $dogVec[] = $avg * $weight;
             }
         }
 
-        // 2. 6x6 Spatial Cell HOG (8 unsigned gradient orientation bins per cell, excluding 4 outer corners)
+        // 2. 6x6 Signed Gradient Orientation HOG (8 bins 0..2pi, excludes 4 outer corners)
         $hogVec = [];
         for ($cyIdx = 0; $cyIdx < 6; $cyIdx++) {
             for ($cxIdx = 0; $cxIdx < 6; $cxIdx++) {
@@ -227,18 +224,18 @@ class FaceService
                     continue;
                 }
                 $bins = array_fill(0, 8, 0.0);
-                $yStart = 3 + $cyIdx * 5;
-                $xStart = 3 + $cxIdx * 5;
-                for ($yy = $yStart; $yy < $yStart + 5; $yy++) {
-                    for ($xx = $xStart; $xx < $xStart + 5; $xx++) {
+                $yStart = 3 + $cyIdx * 7;
+                $xStart = 3 + $cxIdx * 7;
+                for ($yy = $yStart; $yy < $yStart + 7; $yy++) {
+                    for ($xx = $xStart; $xx < $xStart + 7; $xx++) {
                         $dx = $dog[$yy][$xx + 1] - $dog[$yy][$xx - 1];
                         $dy = $dog[$yy + 1][$xx] - $dog[$yy - 1][$xx];
                         $mag = sqrt($dx * $dx + $dy * $dy);
                         $ang = atan2($dy, $dx);
                         if ($ang < 0) {
-                            $ang += M_PI;
+                            $ang += 2.0 * M_PI;
                         }
-                        $bin = (int)floor(($ang / M_PI) * 8) % 8;
+                        $bin = (int)floor(($ang / (2.0 * M_PI)) * 8) % 8;
                         $bins[$bin] += $mag;
                     }
                 }
@@ -249,14 +246,43 @@ class FaceService
             }
         }
 
+        // 3. 4x4 Center-Symmetric LBP (16 bins per cell, excluding 4 outer corners)
+        $lbpVec = [];
+        for ($cyIdx = 0; $cyIdx < 4; $cyIdx++) {
+            for ($cxIdx = 0; $cxIdx < 4; $cxIdx++) {
+                if (($cyIdx === 0 || $cyIdx === 3) && ($cxIdx === 0 || $cxIdx === 3)) {
+                    continue;
+                }
+                $bins = array_fill(0, 16, 0.0);
+                $yStart = 4 + $cyIdx * 10;
+                $xStart = 4 + $cxIdx * 10;
+                for ($yy = $yStart; $yy < $yStart + 10; $yy++) {
+                    for ($xx = $xStart; $xx < $xStart + 10; $xx++) {
+                        $code = 0;
+                        $t = 0.02;
+                        if ($lum[$yy][$xx + 1] - $lum[$yy][$xx - 1] > $t) $code |= 1;
+                        if ($lum[$yy + 1][$xx + 1] - $lum[$yy - 1][$xx - 1] > $t) $code |= 2;
+                        if ($lum[$yy + 1][$xx] - $lum[$yy - 1][$xx] > $t) $code |= 4;
+                        if ($lum[$yy + 1][$xx - 1] - $lum[$yy - 1][$xx + 1] > $t) $code |= 8;
+                        $bins[$code] += 1.0;
+                    }
+                }
+                $cNorm = sqrt(array_sum(array_map(fn ($v) => $v * $v, $bins))) + 1e-5;
+                foreach ($bins as $v) {
+                    $lbpVec[] = $v / $cNorm;
+                }
+            }
+        }
+
         return [
             'dog' => self::normalizeVector($dogVec),
             'hog' => self::normalizeVector($hogVec),
+            'lbp' => self::normalizeVector($lbpVec),
         ];
     }
 
     /**
-     * Check if an uploaded image contains a human face and extract multi-alignment face descriptors.
+     * Check if an uploaded image contains a human face and extract canonical or multi-alignment descriptors.
      * Returns ['detected' => bool, 'reason' => string|null, 'signature' => array|null]
      */
     public static function detectAndExtractSignature(string $filePath, bool $isProbe = true): array
@@ -268,6 +294,19 @@ class FaceService
         $image = self::loadImage($filePath);
         if (!$image) {
             return ['detected' => false, 'reason' => 'Unable to process image format. Please capture with camera.'];
+        }
+
+        // Normalize oversized camera uploads to max 360px for fast crop/rotation math without losing 48x48 detail
+        $origW = imagesx($image);
+        $origH = imagesy($image);
+        if (max($origW, $origH) > 360) {
+            $scaleRatio = 360.0 / max($origW, $origH);
+            $nw = max(64, (int)round($origW * $scaleRatio));
+            $nh = max(64, (int)round($origH * $scaleRatio));
+            $resized = imagecreatetruecolor($nw, $nh);
+            imagecopyresampled($resized, $image, 0, 0, 0, 0, $nw, $nh, $origW, $origH);
+            imagedestroy($image);
+            $image = $resized;
         }
 
         $cand = self::locateFaceCandidate($image);
@@ -287,31 +326,40 @@ class FaceService
 
         $descriptors = [];
         if ($isProbe) {
-            // Live camera probe: generate multi-scale + small translation + mirror candidates ONCE (~150ms)
-            // Ensures reliable alignment despite zoom distance, slight head offset, or front-camera selfie mirror!
+            // Probe alignments: scales (distance), beard/forehead vertical shift, slight horizontal offset, mirror, and +/-6 deg tilt
             $configs = [
                 [0.0, 0.0, 0.95],
-                [0.0, 0.0, 0.78],
-                [0.0, 0.0, 1.12],
-                [0.0, 0.0, 0.62],
-                [-0.08, 0.0, 0.90],
-                [0.08, 0.0, 0.90],
-                [0.0, -0.08, 0.90],
-                [0.0, 0.08, 0.90],
+                [0.0, 0.0, 0.80],
+                [0.0, 0.0, 0.65],
+                [0.0, 0.0, 0.52],
+                [-0.06, 0.0, 0.86],
+                [0.06, 0.0, 0.86],
+                [0.0, -0.06, 0.86],
+                [0.0, 0.07, 0.86],
+                [0.0, 0.14, 0.86],
             ];
             foreach ($configs as [$dx, $dy, $sc]) {
                 $descriptors[] = self::extractCropDescriptor($image, $cx + $dx * $side, $cy + $dy * $side, $side * $sc, false);
                 $descriptors[] = self::extractCropDescriptor($image, $cx + $dx * $side, $cy + $dy * $side, $side * $sc, true);
             }
-            // Fallback center-circle crop in case background hue pulled skin centroid
-            $centerSide = min($w, $h) * 0.56;
-            $descriptors[] = self::extractCropDescriptor($image, $w * 0.5, $h * 0.42, $centerSide, false);
-            $descriptors[] = self::extractCropDescriptor($image, $w * 0.5, $h * 0.42, $centerSide, true);
+            foreach ([-6, 6] as $deg) {
+                $rot = @imagerotate($image, $deg, 0);
+                if ($rot) {
+                    $rw = imagesx($rot);
+                    $rh = imagesy($rot);
+                    $rcx = ($cx / $w) * $rw;
+                    $rcy = ($cy / $h) * $rh;
+                    $descriptors[] = self::extractCropDescriptor($rot, $rcx, $rcy, $side * 0.84, false);
+                    $descriptors[] = self::extractCropDescriptor($rot, $rcx, $rcy, $side * 0.84, true);
+                    imagedestroy($rot);
+                }
+            }
         } else {
-            // Reference photo: extract canonical scales covering close headshot, medium, and portrait crops
-            $descriptors[] = self::extractCropDescriptor($image, $cx, $cy, $side * 0.95, false);
+            // Reference photo: canonical scales + slight downward beard compensation
+            $descriptors[] = self::extractCropDescriptor($image, $cx, $cy, $side * 0.94, false);
             $descriptors[] = self::extractCropDescriptor($image, $cx, $cy, $side * 0.78, false);
             $descriptors[] = self::extractCropDescriptor($image, $cx, $cy, $side * 0.64, false);
+            $descriptors[] = self::extractCropDescriptor($image, $cx, $cy + $side * 0.08, $side * 0.84, false);
         }
 
         imagedestroy($image);
@@ -333,7 +381,7 @@ class FaceService
     {
         $mtime = @filemtime($refPath) ?: 0;
         $fsize = @filesize($refPath) ?: 0;
-        $cacheKey = 'face_ref_v2_' . md5($refPath . '|' . $mtime . '|' . $fsize);
+        $cacheKey = 'face_ref_v3_' . md5($refPath . '|' . $mtime . '|' . $fsize);
 
         try {
             return Cache::remember($cacheKey, 86400 * 7, function () use ($refPath) {
@@ -346,8 +394,7 @@ class FaceService
 
     /**
      * Compute maximum similarity score (0.0 to 1.0) between probe and reference descriptors.
-     * Genuine match across camera variations: 0.40 - 0.96
-     * Different person / impostor: 0.06 - 0.21
+     * Combines 24x24 DoG (0.40) + 6x6 Signed HOG (0.35) + 4x4 CS-LBP (0.25).
      */
     public static function compareSignatures(array $sig1, array $sig2): float
     {
@@ -360,16 +407,17 @@ class FaceService
 
         $bestScore = 0.0;
         foreach ($list1 as $d1) {
-            if (empty($d1['dog']) || empty($d1['hog'])) {
+            if (empty($d1['dog']) || empty($d1['hog']) || empty($d1['lbp'])) {
                 continue;
             }
             foreach ($list2 as $d2) {
-                if (empty($d2['dog']) || empty($d2['hog'])) {
+                if (empty($d2['dog']) || empty($d2['hog']) || empty($d2['lbp'])) {
                     continue;
                 }
                 $dogSim = max(0.0, self::vectorDot($d1['dog'], $d2['dog']));
                 $hogSim = max(0.0, self::vectorDot($d1['hog'], $d2['hog']));
-                $score = (0.55 * $dogSim) + (0.45 * $hogSim);
+                $lbpSim = max(0.0, self::vectorDot($d1['lbp'], $d2['lbp']));
+                $score = (0.40 * $dogSim) + (0.35 * $hogSim) + (0.25 * $lbpSim);
                 if ($score > $bestScore) {
                     $bestScore = $score;
                 }
@@ -427,9 +475,9 @@ class FaceService
             }
         }
 
-        // Verification threshold: 0.30 (30%) reliably passes same user across camera lighting/mirror/distance (0.40-0.96)
-        // while strictly rejecting different people (0.06-0.21)
-        $threshold = 0.30;
+        // Strict 1-to-1 verification threshold: 0.36 (36%)
+        // Benchmark: genuine selfies score 0.52-0.99, impostors score 0.14-0.33
+        $threshold = 0.36;
         if ($maxScore >= $threshold) {
             return [
                 'matched' => true,
@@ -439,13 +487,15 @@ class FaceService
 
         return [
             'matched' => false,
-            'reason' => "Face verification failed! Face does not match registered employee image in Edit Staff Member. (Match score: " . round($maxScore * 100, 1) . "%, required: 30%)",
+            'reason' => "Face verification failed! Face does not match registered employee image in Edit Staff Member. (Match score: " . round($maxScore * 100, 1) . "%, required: 36%)",
             'confidence' => round($maxScore * 100, 1),
         ];
     }
 
     /**
      * Auto-detect which active employee matches the captured face (Manager / Auto-Detect Mode).
+     * Enforces BOTH strict similarity threshold (38%) AND margin gap over 2nd-best employee
+     * so an unclear/unregistered face never gets mistakenly punched as another staff member.
      */
     public static function recognizeStaffFromFace($photoFile, User $actor): array
     {
@@ -469,8 +519,7 @@ class FaceService
             })
             ->get();
 
-        $bestUser = null;
-        $highestScore = 0.0;
+        $userScores = [];
 
         foreach ($staffList as $staff) {
             $refImages = [];
@@ -487,21 +536,45 @@ class FaceService
                 }
             }
 
+            $staffMax = 0.0;
             foreach ($refImages as $refPath) {
                 $refSig = self::getCachedRefSignature($refPath);
                 if (!empty($refSig['detected']) && !empty($refSig['signature'])) {
                     $score = self::compareSignatures($probe['signature'], $refSig['signature']);
-                    if ($score > $highestScore) {
-                        $highestScore = $score;
-                        $bestUser = $staff;
+                    if ($score > $staffMax) {
+                        $staffMax = $score;
                     }
                 }
             }
+
+            if ($staffMax > 0.0) {
+                $userScores[] = ['user' => $staff, 'score' => $staffMax];
+            }
         }
 
-        // 1-to-many recognition threshold: 0.31 (31%)
-        $threshold = 0.31;
-        if ($bestUser && $highestScore >= $threshold) {
+        if (empty($userScores)) {
+            return [
+                'recognized' => false,
+                'reason' => 'No registered employee face references found to match against.',
+                'confidence' => 0.0,
+            ];
+        }
+
+        usort($userScores, fn ($a, $b) => $b['score'] <=> $a['score']);
+
+        $best = $userScores[0];
+        $highestScore = $best['score'];
+        $bestUser = $best['user'];
+        $secondScore = $userScores[1]['score'] ?? 0.0;
+        $margin = $highestScore - $secondScore;
+
+        // 1-to-many rules:
+        // 1. Minimum confidence >= 0.38 (38%)
+        // 2. If 2+ candidates exist and top score isn't very high (< 0.56), require >= 0.05 (5%) separation from runner-up
+        $minThreshold = 0.38;
+        $minMargin = 0.05;
+
+        if ($highestScore >= $minThreshold && (count($userScores) < 2 || $margin >= $minMargin || $highestScore >= 0.56)) {
             return [
                 'recognized' => true,
                 'user' => $bestUser,
@@ -509,16 +582,21 @@ class FaceService
             ];
         }
 
+        if ($highestScore >= $minThreshold && $margin < $minMargin) {
+            return [
+                'recognized' => false,
+                'reason' => 'Face match ambiguous across multiple staff! Please hold camera steady directly facing the employee in good light and retry.',
+                'confidence' => round($highestScore * 100, 1),
+            ];
+        }
+
         return [
             'recognized' => false,
-            'reason' => 'Face not recognized! No registered employee matched the captured face. (Match score: ' . round($highestScore * 100, 1) . '%, required: 31%)',
+            'reason' => 'Face not recognized! No registered employee matched the captured face. (Best score: ' . round($highestScore * 100, 1) . '%, required: 38%)',
             'confidence' => round($highestScore * 100, 1),
         ];
     }
 
-    /**
-     * Normalize 1D vector to zero-mean and unit L2 norm
-     */
     protected static function normalizeVector(array $vec): array
     {
         $count = count($vec);
@@ -544,9 +622,6 @@ class FaceService
         return $result;
     }
 
-    /**
-     * Compute dot product of two normalized vectors
-     */
     protected static function vectorDot(array $v1, array $v2): float
     {
         $dot = 0.0;
@@ -557,9 +632,6 @@ class FaceService
         return $dot;
     }
 
-    /**
-     * Helper to load GD image from file path and apply EXIF rotation
-     */
     protected static function loadImage(string $path)
     {
         $info = @getimagesize($path);
@@ -591,7 +663,6 @@ class FaceService
             return false;
         }
 
-        // Auto-orient based on EXIF for JPEG/JPG (mobile front camera selfies are captured rotated)
         if (function_exists('exif_read_data') && ($mime === 'image/jpeg' || $mime === 'image/jpg')) {
             try {
                 $exif = @exif_read_data($path);

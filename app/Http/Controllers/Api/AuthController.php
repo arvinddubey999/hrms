@@ -46,6 +46,7 @@ class AuthController extends Controller
             ?: $request->input('token');
 
         if (!empty($fcmToken)) {
+            User::where('id', '!=', $user->id)->where('fcm_token', $fcmToken)->update(['fcm_token' => null]);
             $user->fcm_token = $fcmToken;
             \Illuminate\Support\Facades\Log::info("FCM Token stored on login for User #{$user->id} ({$user->name}): " . substr($fcmToken, 0, 30) . "...");
         }
@@ -88,7 +89,7 @@ class AuthController extends Controller
 
     public function logout(Request $request)
     {
-        $request->user()->forceFill(['api_token' => null])->save();
+        $request->user()->forceFill(['api_token' => null, 'fcm_token' => null])->save();
 
         return response()->json(['ok' => true]);
     }

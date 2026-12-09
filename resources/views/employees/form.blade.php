@@ -480,12 +480,22 @@
             <div id="faceImagesPreview" style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap"></div>
 
             @if($staff->faceImages && $staff->faceImages->count() > 0)
+                @php
+                    $embModelVer = config('face.model_version', 'mobilefacenet_192_v1');
+                    $activeEmbImgIds = \Illuminate\Support\Facades\Schema::hasTable('face_embeddings')
+                        ? $staff->faceEmbeddings()->where('is_active', true)->where('model_version', $embModelVer)->whereNotNull('face_image_id')->pluck('face_image_id')->flip()->all()
+                        : [];
+                @endphp
                 <div style="margin-top:12px;border-top:1px dashed #cbd5e1;padding-top:10px">
-                    <small style="font-weight:700;color:#475569;display:block;margin-bottom:6px">Currently Uploaded Face Images ({{ $staff->faceImages->count() }})</small>
+                    <small style="font-weight:700;color:#475569;display:block;margin-bottom:6px">Currently Uploaded Face Images ({{ $staff->faceImages->count() }}) — AI vectors must be synced via Mobile App after web upload</small>
                     <div id="uploadedFaceImagesContainer" style="display:flex;gap:12px;flex-wrap:wrap">
                         @foreach($staff->faceImages as $fImg)
-                            <div class="face-img-tile" style="position:relative;display:inline-block;border-radius:8px;overflow:hidden;border:1.5px solid #cbd5e1;background:#fff;box-shadow:0 2px 4px rgba(0,0,0,0.06)">
-                                <img src="{{ asset('storage/'.$fImg->path) }}" style="width:70px;height:70px;object-fit:cover;display:block">
+                            @php $isSynced = isset($activeEmbImgIds[$fImg->id]); @endphp
+                            <div class="face-img-tile" style="position:relative;display:inline-block;border-radius:8px;overflow:hidden;border:1.5px solid {{ $isSynced ? '#22c55e' : '#f59e0b' }};background:#fff;box-shadow:0 2px 4px rgba(0,0,0,0.06)">
+                                <img src="{{ asset('storage/'.$fImg->path) }}" style="width:74px;height:74px;object-fit:cover;display:block">
+                                <span style="position:absolute;bottom:2px;left:2px;background:{{ $isSynced ? 'rgba(22,101,52,0.9)' : 'rgba(180,83,9,0.9)' }};color:#fff;font-size:9px;font-weight:700;padding:1px 4px;border-radius:3px">
+                                    {{ $isSynced ? 'AI Ready' : 'Sync Needed' }}
+                                </span>
                                 <button type="button" onclick="deleteFaceImageWeb({{ $fImg->id }}, this)" style="position:absolute;top:3px;right:3px;background:rgba(239,68,68,0.92);color:#fff;border:none;border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,0.25)" title="Permanently delete this face image">
                                     <i class="fa-solid fa-trash"></i>
                                 </button>

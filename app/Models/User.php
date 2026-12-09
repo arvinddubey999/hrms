@@ -166,6 +166,11 @@ class User extends Authenticatable
         return $this->hasMany(FaceImage::class);
     }
 
+    public function faceEmbeddings(): HasMany
+    {
+        return $this->hasMany(FaceEmbedding::class);
+    }
+
     public function documents(): HasMany
     {
         return $this->hasMany(StaffDocument::class);

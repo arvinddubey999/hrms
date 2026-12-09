@@ -24,6 +24,9 @@ class AttendanceController extends Controller
             'employee_id' => 'nullable|exists:users,id',
             'auto_detect' => 'nullable|boolean',
             'battery' => 'nullable',
+            'face_embedding' => 'nullable',
+            'face_model_version' => 'nullable|string|max:64',
+            'liveness_frames' => 'nullable|integer|min:1|max:20',
         ]);
 
         $actor = $request->user();
@@ -39,20 +42,35 @@ class AttendanceController extends Controller
             || $actor->hasPermission('employee.edit')
             || $actor->hasPermission('employees.edit');
 
-        // 1. Manager / Authorized Staff Auto-Detect Mode: Detect employee from face scan
+        $rawEmbedding = $request->input('face_embedding');
+        $modelVersion = (string) ($request->input('face_model_version') ?: config('face.model_version', 'mobilefacenet_192_v1'));
+        $livenessFrames = (int) ($request->input('liveness_frames') ?? 0);
+        $minFrames = (int) config('face.min_consistent_frames', 2);
+
+        // 1. Auto-Detect Mode: strictly identify employee using on-device MobileFaceNet embedding
+        // Security: never trust any employee_id sent by client during auto_detect mode.
         if ($request->boolean('auto_detect')) {
             if (!$canMarkOthers) {
                 return response()->json(['message' => 'You do not have permission to mark attendance for other staff.'], 403);
             }
-            if (!$request->hasFile('photo')) {
-                return response()->json(['message' => 'Camera face photo is required for face detection.'], 422);
+            if (empty($rawEmbedding)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'On-device AI face embedding is required for Auto-Detect Staff. Please update the mobile app and scan directly.',
+                ], 422);
+            }
+            if ($livenessFrames > 0 && $livenessFrames < $minFrames) {
+                return response()->json([
+                    'success' => false,
+                    'message' => "Please hold steady — {$minFrames} consistent frames are required.",
+                ], 422);
             }
 
-            $recog = FaceService::recognizeStaffFromFace($request->file('photo'), $actor);
+            $recog = FaceService::recognizeStaffFromEmbedding($rawEmbedding, $modelVersion, $actor);
             if (!$recog['recognized']) {
                 return response()->json([
                     'success' => false,
-                    'message' => $recog['reason'] ?? 'Face not recognized! Please ensure the employee\'s face is registered in Edit Staff Member.',
+                    'message' => $recog['reason'] ?? 'Unknown face! No registered employee matched cleanly.',
                 ], 422);
             }
 
@@ -60,7 +78,7 @@ class AttendanceController extends Controller
             $source = 'manager';
             $skip = true;
             $alreadyFaceVerified = true;
-        } elseif (!empty($data['employee_id']) && (int)$data['employee_id'] !== $actor->id) {
+        } elseif (!empty($data['employee_id']) && (int) $data['employee_id'] !== $actor->id) {
             // Authorized staff manually selected employee
             if (!$canMarkOthers) {
                 return response()->json(['message' => 'You do not have permission to mark attendance for other staff.'], 403);
@@ -74,19 +92,40 @@ class AttendanceController extends Controller
             return response()->json(['message' => 'Mobile attendance is disabled for this user.'], 422);
         }
 
-        // 2. Face Verification against registered "AI Selfie Verification" images
-        if (!$alreadyFaceVerified && $request->hasFile('photo')) {
-            $ver = FaceService::verifyUserFace($target, $request->file('photo'));
+        // 2. Self / Target Verification using on-device 192-d embedding (strictly no legacy pixel fallback)
+        if (!$alreadyFaceVerified && ($target->ai_selfie || !empty($rawEmbedding))) {
+            if (empty($rawEmbedding)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => "AI Face Verification is required for {$target->displayName()}. Please update the mobile app and scan your face.",
+                ], 422);
+            }
+            if ($livenessFrames > 0 && $livenessFrames < $minFrames) {
+                return response()->json([
+                    'success' => false,
+                    'message' => "Please hold steady — {$minFrames} consistent frames are required.",
+                ], 422);
+            }
+
+            $ver = FaceService::verifyUserEmbedding($target, $rawEmbedding, $modelVersion);
             if (!$ver['matched']) {
                 return response()->json([
                     'success' => false,
-                    'message' => $ver['reason'] ?? 'Face verification failed! Face does not match registered employee image in Edit Staff Member.',
+                    'needs_enrollment' => $ver['needs_enrollment'] ?? false,
+                    'message' => $ver['reason'] ?? 'Face verification failed! Captured face does not match registered employee profile.',
                 ], 422);
             }
-        } elseif (!$alreadyFaceVerified && $target->ai_selfie) {
+        }
+
+        // Prevent duplicate punch submissions within 20 seconds (accidental double tap / replay protection)
+        $recentDuplicate = AttendancePunch::query()
+            ->where('user_id', $target->id)
+            ->where('punched_at', '>=', now('Asia/Kolkata')->subSeconds(20))
+            ->exists();
+        if ($recentDuplicate) {
             return response()->json([
                 'success' => false,
-                'message' => "AI Selfie Verification is enabled for {$target->displayName()}. A live face capture is required.",
+                'message' => "Attendance punch was already recorded for {$target->displayName()} just now. Please wait a moment.",
             ], 422);
         }
 

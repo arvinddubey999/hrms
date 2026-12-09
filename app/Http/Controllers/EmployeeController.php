@@ -648,6 +648,9 @@ class EmployeeController extends Controller
             return response()->json(['success' => false, 'message' => 'Unauthenticated'], 401);
         }
 
+        if (\Illuminate\Support\Facades\Schema::hasTable('face_embeddings')) {
+            $faceImage->faceEmbeddings()->delete();
+        }
         if ($faceImage->path && \Illuminate\Support\Facades\Storage::disk('public')->exists($faceImage->path)) {
             \Illuminate\Support\Facades\Storage::disk('public')->delete($faceImage->path);
         }
@@ -1529,6 +1532,9 @@ class EmployeeController extends Controller
         if ($request->has('delete_face_image_ids')) {
             $delFaces = $staff->faceImages()->whereIn('id', (array)$request->input('delete_face_image_ids'))->get();
             foreach ($delFaces as $fImg) {
+                if (\Illuminate\Support\Facades\Schema::hasTable('face_embeddings')) {
+                    $fImg->faceEmbeddings()->delete();
+                }
                 \Illuminate\Support\Facades\Storage::disk('public')->delete($fImg->path);
                 $fImg->delete();
             }
@@ -1544,10 +1550,10 @@ class EmployeeController extends Controller
         }
         if ($request->hasFile('face_images')) {
             foreach ($request->file('face_images') as $file) {
-                $check = \App\Services\FaceService::detectAndExtractSignature($file->getRealPath());
-                if (!$check['detected']) {
+                $check = \App\Services\FaceService::validateUploadedImageFile($file->getRealPath());
+                if (!$check['valid']) {
                     throw \Illuminate\Validation\ValidationException::withMessages([
-                        'face_images' => 'AI Face Verification Failed: ' . ($check['reason'] ?? 'No clear human face detected in image.')
+                        'face_images' => 'Invalid Face Photo: ' . ($check['reason'] ?? 'Image file cannot be read or resolution is too low.')
                     ]);
                 }
             }

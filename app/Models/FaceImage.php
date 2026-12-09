@@ -26,4 +26,9 @@ class FaceImage extends Model
     {
         return $this->belongsTo(User::class);
     }
+
+    public function faceEmbeddings(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(FaceEmbedding::class);
+    }
 }

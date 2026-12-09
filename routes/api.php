@@ -36,9 +36,11 @@ Route::middleware('api.token')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/team', [AuthController::class, 'team']);
 
-    Route::post('/attendance/punch', [AttendanceController::class, 'punch']);
-    Route::post('/attendance/recognize-and-punch', [AttendanceController::class, 'recognizeAndPunch']);
-    Route::post('/attendance/recognize', [AttendanceController::class, 'recognizeAndPunch']);
+    Route::middleware('throttle:face-punch')->group(function () {
+        Route::post('/attendance/punch', [AttendanceController::class, 'punch']);
+        Route::post('/attendance/recognize-and-punch', [AttendanceController::class, 'recognizeAndPunch']);
+        Route::post('/attendance/recognize', [AttendanceController::class, 'recognizeAndPunch']);
+    });
     Route::get('/attendance/today', [AttendanceController::class, 'today']);
     Route::get('/attendance/history', [AttendanceController::class, 'history']);
     Route::get('/attendance/statistics', [AttendanceController::class, 'statistics']);
@@ -100,13 +102,15 @@ Route::middleware('api.token')->group(function () {
     Route::post('/tracking/timeline', [LocationController::class, 'storeTimeline']);
     Route::get('/tracking/timeline', [LocationController::class, 'getTimeline']);
 
-    // Face Images & Recognition API routes
+    // Face Images & On-Device Neural Embeddings API routes
     Route::get('/face-images', [FaceImageController::class, 'index']);
     Route::post('/face-images/upload', [FaceImageController::class, 'upload']);
     Route::post('/face-images', [FaceImageController::class, 'upload']);
     Route::delete('/face-images/{id}', [FaceImageController::class, 'destroy']);
     Route::post('/face-images/delete', [FaceImageController::class, 'deleteMultiple']);
     Route::get('/face-images/registered-staff', [FaceImageController::class, 'registeredStaff']);
+    Route::get('/face-embeddings/pending', [FaceImageController::class, 'pendingEmbeddings']);
+    Route::post('/face-embeddings/store', [FaceImageController::class, 'storeEmbeddings']);
 
     Route::get('/masters', function () {
         return response()->json([

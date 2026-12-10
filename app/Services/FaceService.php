@@ -186,9 +186,12 @@ class FaceService
 
         rsort($scores);
         $maxScore = $scores[0];
-        $threshold = (float) config('face.self_threshold', 0.62);
+        $secondScore = $scores[1] ?? $maxScore;
+        $top2Avg = count($scores) >= 2 ? (($maxScore + $secondScore) / 2.0) : $maxScore;
+        $threshold = (float) config('face.self_threshold', 0.72);
+        $consensusMin = max(0.60, $threshold - 0.05);
 
-        if ($maxScore >= $threshold) {
+        if ($maxScore >= $threshold && $top2Avg >= $consensusMin) {
             return [
                 'matched' => true,
                 'confidence' => round($maxScore * 100, 1),
@@ -263,11 +266,16 @@ class FaceService
                 continue;
             }
             rsort($scores);
-            // Primary score is best matching angle; boost reliability slightly if multiple angles agree
             $bestAngle = $scores[0];
+            $secondAngle = $scores[1] ?? $bestAngle;
+            $top2Avg = count($scores) >= 2 ? (($bestAngle + $secondAngle) / 2.0) : $bestAngle;
+            // Blend best reference angle (70%) + second-best consensus (30%) so a single noisy photo cannot pass a lookalike relative
+            $consensusScore = count($scores) >= 2 ? (($bestAngle * 0.70) + ($top2Avg * 0.30)) : $bestAngle;
             $candidates[] = [
                 'user' => $staff,
                 'score' => $bestAngle,
+                'top2_avg' => $top2Avg,
+                'rank_score' => $consensusScore,
             ];
         }
 
@@ -279,18 +287,20 @@ class FaceService
             ];
         }
 
-        usort($candidates, fn ($a, $b) => $b['score'] <=> $a['score']);
+        usort($candidates, fn ($a, $b) => $b['rank_score'] <=> $a['rank_score']);
 
         $best = $candidates[0];
         $bestScore = $best['score'];
+        $bestTop2Avg = $best['top2_avg'];
         $bestUser = $best['user'];
         $secondScore = $candidates[1]['score'] ?? -1.0;
         $margin = count($candidates) >= 2 ? ($bestScore - $secondScore) : 1.0;
 
-        $threshold = (float) config('face.auto_threshold', 0.65);
-        $minMargin = (float) config('face.auto_margin', 0.08);
+        $threshold = (float) config('face.auto_threshold', 0.74);
+        $minMargin = (float) config('face.auto_margin', 0.09);
+        $consensusMin = max(0.62, $threshold - 0.05);
 
-        if ($bestScore < $threshold) {
+        if ($bestScore < $threshold || $bestTop2Avg < $consensusMin) {
             return [
                 'recognized' => false,
                 'reason' => 'Unknown face: No registered employee matched cleanly. (Best similarity: ' . round($bestScore * 100, 1) . '%, required: ' . round($threshold * 100, 1) . '%)',

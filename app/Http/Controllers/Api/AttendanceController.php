@@ -27,6 +27,8 @@ class AttendanceController extends Controller
             'face_embedding' => 'nullable',
             'face_model_version' => 'nullable|string|max:64',
             'liveness_frames' => 'nullable|integer|min:1|max:20',
+            'liveness_verified' => 'nullable|boolean',
+            'liveness_type' => 'nullable|string|max:32',
         ]);
 
         $actor = $request->user();
@@ -45,7 +47,9 @@ class AttendanceController extends Controller
         $rawEmbedding = $request->input('face_embedding');
         $modelVersion = (string) ($request->input('face_model_version') ?: config('face.model_version', 'mobilefacenet_192_v1'));
         $livenessFrames = (int) ($request->input('liveness_frames') ?? 0);
-        $minFrames = (int) config('face.min_consistent_frames', 2);
+        $minFrames = (int) config('face.min_consistent_frames', 3);
+        $requireLiveness = (bool) config('face.require_liveness', true);
+        $livenessVerified = $request->boolean('liveness_verified');
 
         // 1. Auto-Detect Mode: strictly identify employee using on-device MobileFaceNet embedding
         // Security: never trust any employee_id sent by client during auto_detect mode.
@@ -59,10 +63,10 @@ class AttendanceController extends Controller
                     'message' => 'On-device AI face embedding is required for Auto-Detect Staff. Please update the mobile app and scan directly.',
                 ], 422);
             }
-            if ($livenessFrames > 0 && $livenessFrames < $minFrames) {
+            if ($requireLiveness && (!$livenessVerified || $livenessFrames < $minFrames)) {
                 return response()->json([
                     'success' => false,
-                    'message' => "Please hold steady — {$minFrames} consistent frames are required.",
+                    'message' => 'Live face check failed! Please blink your eyes clearly inside the circle (photos/screens are not allowed).',
                 ], 422);
             }
 
@@ -100,10 +104,10 @@ class AttendanceController extends Controller
                     'message' => "AI Face Verification is required for {$target->displayName()}. Please update the mobile app and scan your face.",
                 ], 422);
             }
-            if ($livenessFrames > 0 && $livenessFrames < $minFrames) {
+            if ($requireLiveness && (!$livenessVerified || $livenessFrames < $minFrames)) {
                 return response()->json([
                     'success' => false,
-                    'message' => "Please hold steady — {$minFrames} consistent frames are required.",
+                    'message' => 'Live face check failed! Please blink your eyes clearly inside the circle (photos/screens are not allowed).',
                 ], 422);
             }
 

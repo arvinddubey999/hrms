@@ -32,41 +32,32 @@ class GeoService
             return true;
         }
 
-        // Safeguard for legacy mobile placeholder coordinates
-        if (abs($lat - 26.8581) < 0.01 && abs($lng - 75.7642) < 0.01) {
-            return true;
-        }
-
-        // 2. Check active company multi-geofences
+        // 1. Check active company multi-geofences strictly within configured Geofence Radius (meters)
         $geofences = CompanyGeofence::where('status', 'active')->get();
-        if ($geofences->isNotEmpty()) {
-            foreach ($geofences as $fence) {
-                // Check if this geofence applies to the user
-                if ($user && !$fence->appliesToUser($user)) {
-                    continue;
-                }
+        $applicableFences = $geofences->filter(fn ($fence) => !$user || $fence->appliesToUser($user));
 
+        if ($applicableFences->isNotEmpty()) {
+            foreach ($applicableFences as $fence) {
                 $m = self::distanceMeters($lat, $lng, (float) $fence->latitude, (float) $fence->longitude);
-                // Allow generous radius buffer (+150m or min 300m) to account for mobile GPS drift inside factories/buildings
-                $allowedRadius = max((int) $fence->radius + 150, 300);
+                $allowedRadius = max((float) ($fence->radius ?: 100), 5.0);
                 if ($m <= $allowedRadius) {
                     return true;
                 }
             }
+            // User has assigned company/employee geofences and is outside all of them
+            return false;
         }
 
-        // 3. Fallback to global setting geofence if configured
+        // 2. Fallback to global setting geofence only when no company-specific geofence applies to the user
         $setting ??= Setting::current();
         if ($setting && $setting->office_lat && $setting->office_lng) {
             $meters = self::distanceMeters($lat, $lng, (float) $setting->office_lat, (float) $setting->office_lng);
-            $allowedRadius = max((int) ($setting->geofence_radius_m ?: 100) + 150, 400);
-            if ($meters <= $allowedRadius) {
-                return true;
-            }
+            $allowedRadius = max((float) ($setting->geofence_radius_m ?: 100), 5.0);
+            return $meters <= $allowedRadius;
         }
 
-        // If any geofence or office setting is configured and user is not inside, reject
-        if ($geofences->isNotEmpty() || ($setting && $setting->office_lat && $setting->office_lng)) {
+        // If other geofences exist in system and none applied, reject only if setting also exists; otherwise allow
+        if ($geofences->isNotEmpty()) {
             return false;
         }
 
@@ -122,76 +113,60 @@ class GeoService
             } catch (\Throwable $e) {}
         }
 
-        // 3. External Reverse Geocode with Caching
-        $cacheKey = "rev_geo_" . round($lat, 4) . "_" . round($lng, 4);
+        // 3. External Reverse Geocode with tight coordinate caching (~1.1m precision)
+        $cacheKey = 'rev_geo_v2_' . round($lat, 5) . '_' . round($lng, 5);
         $resolveFn = function () use ($lat, $lng) {
-            // A. Google Maps Geocoding API (highest priority if key is configured)
             $googleKey = config('services.google.maps_api_key') ?: env('GOOGLE_MAPS_API_KEY') ?: env('GOOGLE_MAP_KEY');
+
+            // A. Google Places API (New) Nearby Search + Google Reverse Geocoding API
             if (!empty($googleKey)) {
-                try {
-                    $gUrl = "https://maps.googleapis.com/maps/api/geocode/json?latlng={$lat},{$lng}&key={$googleKey}";
-                    $gJson = self::fetchJson($gUrl);
-                    if (!empty($gJson['results'][0]['formatted_address'])) {
-                        return Str::limit($gJson['results'][0]['formatted_address'], 120);
-                    }
-                } catch (\Throwable $e) {}
+                $googleResolved = self::reverseGeocodeWithGoogle($lat, $lng, $googleKey);
+                if (!empty($googleResolved)) {
+                    return Str::limit($googleResolved, 140);
+                }
             }
 
-            // B. Photon Reverse Geocoder (resolves exact landmark, building, society, and street)
+            // B. ArcGIS World Geocoder Reverse (accurate building/point address when Google API is unavailable)
+            try {
+                $arcUrl = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode?location={$lng},{$lat}&featureTypes=PointAddress,BuildingName,POI,StreetAddress&outSR=4326&f=json";
+                $arcJson = self::fetchJson($arcUrl);
+                $addr = $arcJson['address'] ?? null;
+                if (is_array($addr) && !empty($addr['Match_addr'])) {
+                    $candidate = trim((string) ($addr['LongLabel'] ?? $addr['Match_addr']));
+                    $placeName = trim((string) ($addr['PlaceName'] ?? ''));
+                    if ($placeName !== '' && !self::isRoadOrFlyoverName($placeName) && stripos($candidate, $placeName) === false) {
+                        $candidate = "{$placeName}, {$candidate}";
+                    }
+                    if (!self::isRoadOrFlyoverName(Str::before($candidate, ','))) {
+                        return Str::limit($candidate, 140);
+                    }
+                }
+            } catch (\Throwable $e) {}
+
+            // C. Photon Reverse Geocoder (avoid flyover/highway as primary building name)
             try {
                 $pUrl = "https://photon.komoot.io/reverse?lat={$lat}&lon={$lng}";
                 $pJson = self::fetchJson($pUrl);
                 $feat = $pJson['features'][0]['properties'] ?? null;
                 if ($feat) {
-                    $city = $feat['city'] ?? null;
-                    if (!$city && !empty($feat['county']) && stripos($feat['county'], 'Surat') !== false) {
-                        $city = 'Surat';
-                    } elseif (!$city && !empty($feat['postcode']) && str_starts_with($feat['postcode'], '395')) {
-                        $city = 'Surat';
-                    }
-                    $nameOrHouse = $feat['name'] ?? null;
-                    $street = $feat['street'] ?? $feat['housenumber'] ?? null;
-                    $locality = $feat['locality'] ?? $feat['district'] ?? $feat['county'] ?? null;
+                    $city = $feat['city'] ?? $feat['town'] ?? $feat['village'] ?? $feat['county'] ?? null;
+                    $rawName = trim((string) ($feat['name'] ?? ''));
+                    $nameOrHouse = ($rawName !== '' && !self::isRoadOrFlyoverName($rawName)) ? $rawName : null;
+                    $street = trim((string) ($feat['street'] ?? ''));
+                    $houseNo = trim((string) ($feat['housenumber'] ?? ''));
+                    $streetFull = trim(($houseNo ? "{$houseNo} " : '') . $street) ?: null;
+                    $locality = $feat['locality'] ?? $feat['district'] ?? $feat['suburb'] ?? null;
                     $pParts = array_filter([
                         $nameOrHouse,
-                        $street,
+                        $streetFull,
                         $locality,
                         $city,
-                        $feat['state'] ?? 'Gujarat',
+                        $feat['state'] ?? null,
                         $feat['postcode'] ?? null,
                         'India',
                     ]);
-                    if (!empty($nameOrHouse) || !empty($street)) {
-                        return Str::limit(implode(', ', array_unique($pParts)), 120);
-                    }
-                }
-            } catch (\Throwable $e) {}
-
-            // C. BigDataCloud Reverse Geocoding (high accuracy locality and sublocality in India)
-            try {
-                $bdcUrl = "https://api.bigdatacloud.net/data/reverse-geocode-client?latitude={$lat}&longitude={$lng}&localityLanguage=en";
-                $bdcJson = self::fetchJson($bdcUrl);
-                if ($bdcJson) {
-                    $locality = $bdcJson['locality'] ?? null;
-                    $city = $bdcJson['city'] ?? $locality;
-                    $state = $bdcJson['principalSubdivision'] ?? null;
-                    $admin = array_column($bdcJson['localityInfo']['administrative'] ?? [], 'name');
-                    $suburb = null;
-                    foreach ($admin as $admName) {
-                        if ($admName !== 'India' && $admName !== $state && $admName !== $city && stripos($admName, 'district') === false) {
-                            $suburb = $admName;
-                            break;
-                        }
-                    }
-                    $bdcParts = array_filter([
-                        $suburb,
-                        $locality,
-                        $city,
-                        $state,
-                        'India',
-                    ]);
-                    if (count($bdcParts) >= 3) {
-                        return Str::limit(implode(', ', array_unique($bdcParts)), 120);
+                    if (!empty($nameOrHouse) || !empty($streetFull)) {
+                        return Str::limit(implode(', ', array_unique($pParts)), 140);
                     }
                 }
             } catch (\Throwable $e) {}
@@ -202,10 +177,16 @@ class GeoService
                 $json = self::fetchJson($url);
                 if ($json) {
                     $addr = $json['address'] ?? [];
+                    $building = $addr['building'] ?? $addr['office'] ?? $addr['shop'] ?? $addr['commercial'] ?? $addr['industrial'] ?? $addr['residential'] ?? $addr['amenity'] ?? null;
+                    $houseNo = $addr['house_number'] ?? null;
+                    $road = $addr['road'] ?? $addr['pedestrian'] ?? null;
+                    if ($building && self::isRoadOrFlyoverName((string) $building)) {
+                        $building = null;
+                    }
                     $specificParts = array_filter([
-                        $addr['amenity'] ?? $addr['building'] ?? $addr['shop'] ?? $addr['office'] ?? $addr['residential'] ?? null,
-                        $addr['suburb'] ?? $addr['neighbourhood'] ?? $addr['residential'] ?? null,
-                        $addr['road'] ?? $addr['pedestrian'] ?? null,
+                        $building,
+                        trim(($houseNo ? "{$houseNo}, " : '') . ($road ?? '')) ?: null,
+                        $addr['suburb'] ?? $addr['neighbourhood'] ?? null,
                         $addr['city_district'] ?? $addr['district'] ?? null,
                         $addr['city'] ?? $addr['town'] ?? $addr['village'] ?? null,
                         $addr['state'] ?? null,
@@ -213,10 +194,25 @@ class GeoService
                         'India',
                     ]);
                     if (!empty($specificParts)) {
-                        return Str::limit(implode(', ', array_unique($specificParts)), 120);
+                        return Str::limit(implode(', ', array_unique($specificParts)), 140);
                     }
                     if (!empty($json['display_name'])) {
-                        return Str::limit($json['display_name'], 120);
+                        return Str::limit($json['display_name'], 140);
+                    }
+                }
+            } catch (\Throwable $e) {}
+
+            // E. BigDataCloud Reverse Geocoding (area + city fallback)
+            try {
+                $bdcUrl = "https://api.bigdatacloud.net/data/reverse-geocode-client?latitude={$lat}&longitude={$lng}&localityLanguage=en";
+                $bdcJson = self::fetchJson($bdcUrl);
+                if ($bdcJson) {
+                    $locality = $bdcJson['locality'] ?? null;
+                    $city = $bdcJson['city'] ?? $locality;
+                    $state = $bdcJson['principalSubdivision'] ?? null;
+                    $bdcParts = array_filter([$locality, $city, $state, 'India']);
+                    if (!empty($bdcParts)) {
+                        return Str::limit(implode(', ', array_unique($bdcParts)), 140);
                     }
                 }
             } catch (\Throwable $e) {}
@@ -257,26 +253,63 @@ class GeoService
                 'title' => Str::before($resolved, ',') ?: 'Pinned Google Maps Location',
                 'label' => $resolved,
                 'source' => 'google_pin',
-                'isSuratVerified' => stripos($resolved, 'surat') !== false,
                 'baseScore' => 5000,
             ];
             return $results;
         }
 
-        $cacheKey = 'place_search_v1_' . md5(strtolower($q));
+        $cacheKey = 'place_search_v2_' . md5(strtolower($q));
         try {
             $cached = Cache::get($cacheKey);
-            if (is_array($cached)) {
+            if (is_array($cached) && !empty($cached)) {
                 return $cached;
             }
         } catch (\Throwable $e) {}
 
-        // 1. Google Places Text Search / Autocomplete (when GOOGLE_MAPS_API_KEY is configured)
+        // 1. Google Places API (New) Text Search (matches Google Maps auto-suggestions cleanly)
         $googleKey = config('services.google.maps_api_key') ?: env('GOOGLE_MAPS_API_KEY') ?: env('GOOGLE_MAP_KEY');
         if (!empty($googleKey)) {
             try {
-                $gQuery = stripos($q, 'india') === false ? $q . ', Surat, Gujarat, India' : $q;
-                $gUrl = 'https://maps.googleapis.com/maps/api/place/textsearch/json?query=' . urlencode($gQuery) . '&location=21.1702,72.8311&radius=50000&key=' . urlencode($googleKey);
+                $gNew = self::postJson(
+                    'https://places.googleapis.com/v1/places:searchText',
+                    [
+                        'textQuery' => $q,
+                        'regionCode' => 'IN',
+                        'maxResultCount' => 8,
+                    ],
+                    [
+                        'Content-Type: application/json',
+                        "X-Goog-Api-Key: {$googleKey}",
+                        'X-Goog-FieldMask: places.id,places.displayName,places.formattedAddress,places.location',
+                    ]
+                );
+                foreach ($gNew['places'] ?? [] as $item) {
+                    $gLat = $item['location']['latitude'] ?? null;
+                    $gLng = $item['location']['longitude'] ?? null;
+                    $title = $item['displayName']['text'] ?? null;
+                    $addr = $item['formattedAddress'] ?? '';
+                    if ($gLat !== null && $gLng !== null) {
+                        $results[] = [
+                            'lat' => number_format((float)$gLat, 6, '.', ''),
+                            'lon' => number_format((float)$gLng, 6, '.', ''),
+                            'title' => $title ?: (Str::before($addr, ',') ?: $q),
+                            'label' => $addr,
+                            'source' => 'google',
+                            'baseScore' => 2500,
+                        ];
+                    }
+                }
+                if (!empty($results)) {
+                    try {
+                        Cache::put($cacheKey, $results, 3600);
+                    } catch (\Throwable $e) {}
+                    return $results;
+                }
+            } catch (\Throwable $e) {}
+
+            // Legacy Places Text Search fallback if enabled on key
+            try {
+                $gUrl = 'https://maps.googleapis.com/maps/api/place/textsearch/json?query=' . urlencode($q) . '&region=in&key=' . urlencode($googleKey);
                 $gJson = self::fetchJson($gUrl);
                 foreach ($gJson['results'] ?? [] as $item) {
                     $gLat = $item['geometry']['location']['lat'] ?? null;
@@ -289,10 +322,15 @@ class GeoService
                             'title' => $item['name'] ?? $q,
                             'label' => $addr,
                             'source' => 'google',
-                            'isSuratVerified' => stripos($addr, 'surat') !== false,
-                            'baseScore' => 1500,
+                            'baseScore' => 2400,
                         ];
                     }
+                }
+                if (!empty($results)) {
+                    try {
+                        Cache::put($cacheKey, $results, 3600);
+                    } catch (\Throwable $e) {}
+                    return $results;
                 }
             } catch (\Throwable $e) {}
         }
@@ -403,6 +441,134 @@ class GeoService
         }
 
         return $results;
+    }
+
+    /**
+     * Resolve exact building / office / factory / shop or street address using
+     * Google Places API (New) Nearby Search + Google Reverse Geocoding API.
+     */
+    protected static function reverseGeocodeWithGoogle(float $lat, float $lng, string $apiKey): ?string
+    {
+        $nearestPlaceTitle = null;
+        $nearestPlaceAddress = null;
+        $nearestDist = 9999.0;
+
+        // 1. Google Places API (New) Nearby Search within 65m sorted by DISTANCE
+        try {
+            $nearby = self::postJson(
+                'https://places.googleapis.com/v1/places:searchNearby',
+                [
+                    'maxResultCount' => 8,
+                    'rankPreference' => 'DISTANCE',
+                    'locationRestriction' => [
+                        'circle' => [
+                            'center' => ['latitude' => $lat, 'longitude' => $lng],
+                            'radius' => 65.0,
+                        ],
+                    ],
+                ],
+                [
+                    'Content-Type: application/json',
+                    "X-Goog-Api-Key: {$apiKey}",
+                    'X-Goog-FieldMask: places.id,places.displayName,places.formattedAddress,places.shortFormattedAddress,places.types,places.location',
+                ]
+            );
+
+            $excludedTypes = ['route', 'street_address', 'intersection', 'locality', 'political', 'sublocality', 'administrative_area_level_1', 'administrative_area_level_2', 'country'];
+            foreach ($nearby['places'] ?? [] as $place) {
+                $pLat = $place['location']['latitude'] ?? null;
+                $pLng = $place['location']['longitude'] ?? null;
+                $pName = trim((string) ($place['displayName']['text'] ?? ''));
+                if ($pLat === null || $pLng === null || $pName === '') {
+                    continue;
+                }
+                if (self::isRoadOrFlyoverName($pName)) {
+                    continue;
+                }
+                $types = $place['types'] ?? [];
+                if (!empty($types) && empty(array_diff($types, $excludedTypes))) {
+                    continue;
+                }
+                $dist = self::distanceMeters($lat, $lng, (float) $pLat, (float) $pLng);
+                if ($dist <= 75.0 && $dist < $nearestDist) {
+                    $nearestDist = $dist;
+                    $nearestPlaceTitle = $pName;
+                    $nearestPlaceAddress = $place['shortFormattedAddress'] ?? ($place['formattedAddress'] ?? null);
+                }
+            }
+        } catch (\Throwable $e) {}
+
+        // 2. Google Reverse Geocoding API (avoid picking highway/flyover route when premise/street exists)
+        $bestFormattedAddress = null;
+        try {
+            $gUrl = "https://maps.googleapis.com/maps/api/geocode/json?latlng={$lat},{$lng}&key=" . urlencode($apiKey);
+            $gJson = self::fetchJson($gUrl);
+            if (($gJson['status'] ?? '') === 'OK' && !empty($gJson['results'])) {
+                foreach ($gJson['results'] as $res) {
+                    $types = $res['types'] ?? [];
+                    $formatted = trim((string) ($res['formatted_address'] ?? ''));
+                    if ($formatted === '') {
+                        continue;
+                    }
+                    // Skip pure route/flyover/plus-code if a premise/street_address exists
+                    if (in_array('route', $types, true) || in_array('plus_code', $types, true)) {
+                        if (self::isRoadOrFlyoverName(Str::before($formatted, ','))) {
+                            continue;
+                        }
+                    }
+                    $bestFormattedAddress = $formatted;
+                    break;
+                }
+                if (!$bestFormattedAddress && !empty($gJson['results'][0]['formatted_address'])) {
+                    $bestFormattedAddress = trim((string) $gJson['results'][0]['formatted_address']);
+                }
+            }
+        } catch (\Throwable $e) {}
+
+        if ($nearestPlaceTitle) {
+            $baseAddr = $bestFormattedAddress ?: $nearestPlaceAddress;
+            if ($baseAddr && stripos($baseAddr, $nearestPlaceTitle) === false) {
+                return "{$nearestPlaceTitle}, {$baseAddr}";
+            }
+            return $baseAddr ?: $nearestPlaceTitle;
+        }
+
+        return $bestFormattedAddress ?: $nearestPlaceAddress;
+    }
+
+    /**
+     * Filter out unrelated flyover, highway, bridge, expressway, or generic bypass names.
+     */
+    protected static function isRoadOrFlyoverName(string $name): bool
+    {
+        return (bool) preg_match('/\b(flyover|fly\s*over|highway|expressway|overpass|underpass|bridge|bypass|ring\s*road|nh[-\s]?\d+|sh[-\s]?\d+|main\s*road)\b/i', $name);
+    }
+
+    protected static function postJson(string $url, array $payload, array $headers = []): ?array
+    {
+        if (function_exists('curl_init')) {
+            $ch = curl_init();
+            curl_setopt($ch, CURLOPT_URL, $url);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($payload));
+            curl_setopt($ch, CURLOPT_TIMEOUT, 5);
+            if (!empty($headers)) {
+                curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+            }
+            curl_setopt($ch, CURLOPT_USERAGENT, 'TulsiHRMS/1.0 (admin@tulsifabindia.com)');
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+            $raw = curl_exec($ch);
+            $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($raw && $httpCode >= 200 && $httpCode < 300) {
+                $decoded = json_decode($raw, true);
+                if (is_array($decoded)) {
+                    return $decoded;
+                }
+            }
+        }
+        return null;
     }
 
     protected static function fetchJson(string $url): ?array

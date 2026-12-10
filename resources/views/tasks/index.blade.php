@@ -971,7 +971,17 @@
                 <!-- Post Reply Form -->
                 <form id="postReplyForm" method="post" enctype="multipart/form-data" onsubmit="return handleFormSubmitDisable(this, 'Posting Reply...')" style="background:#f8fafc;padding:12px;border-radius:8px;border:1px solid #e2e8f0">
                     @csrf
-                    <textarea name="message" rows="2" placeholder="Write remark or progress update..." required style="margin-bottom:8px;width:100%"></textarea>
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+                        <label for="replyStatusSelect" style="font-size:11.5px;font-weight:700;color:#334155;margin:0;display:flex;align-items:center;gap:5px">
+                            <i class="fa-solid fa-arrows-rotate" style="color:var(--accent)"></i> Update Task Status:
+                        </label>
+                        <select name="status" id="replyStatusSelect" style="font-size:12px;font-weight:700;padding:5px 10px;border-radius:6px;border:1.5px solid #cbd5e1;background:#fff;min-width:170px">
+                            <option value="pending">⏳ Pending (Not Started)</option>
+                            <option value="in_progress">⚡ In Progress</option>
+                            <option value="completed">✓ Completed / Done</option>
+                        </select>
+                    </div>
+                    <textarea name="message" rows="2" placeholder="Write remark or progress update..." style="margin-bottom:8px;width:100%"></textarea>
                     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
                         <div style="flex:1;min-width:200px">
                             <label style="font-size:11px;color:#475569;font-weight:600;display:flex;align-items:center;gap:4px;margin-bottom:3px">
@@ -980,7 +990,7 @@
                             <input type="file" name="reply_attachments[]" id="replyAttachmentsInput" multiple style="font-size:11px;width:100%" onchange="previewReplyAttachments(this)" title="Hold Ctrl/Shift to select multiple files">
                             <div id="replyAttachmentsPreview" style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap"></div>
                         </div>
-                        <button type="submit" id="btnPostReply" class="btn light" style="font-size:12px"><i class="fa-solid fa-paper-plane"></i> Post Reply</button>
+                        <button type="submit" id="btnPostReply" class="btn light" style="font-size:12px"><i class="fa-solid fa-paper-plane"></i> Post Reply & Status</button>
                     </div>
                 </form>
             </div>
@@ -1361,6 +1371,10 @@ function openTaskDetailsDrawer(task, initialTab = 'details') {
         document.getElementById('drawerStatusForm').action = "/tasks/" + task.id + "/status";
     }
     document.getElementById('postReplyForm').action = "/tasks/" + task.id + "/reply";
+    const replyStatusSelect = document.getElementById('replyStatusSelect');
+    if (replyStatusSelect) {
+        replyStatusSelect.value = task.status || 'pending';
+    }
     document.getElementById('remindTaskForm').action = "/tasks/" + task.id + "/remind";
     document.getElementById('deleteTaskForm').action = "/tasks/" + task.id;
 
@@ -1441,7 +1455,7 @@ function openTaskDetailsDrawer(task, initialTab = 'details') {
         btnRp.disabled = false;
         btnRp.style.opacity = '1';
         btnRp.style.cursor = 'pointer';
-        btnRp.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Post Reply';
+        btnRp.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Post Reply & Status';
     }
 
     // Render Attached Files of the Task

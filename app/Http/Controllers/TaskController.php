@@ -424,11 +424,15 @@ class TaskController extends Controller
     public function reply(Request $request, Task $task)
     {
         $data = $request->validate([
-            'message' => 'required|string',
+            'message' => 'nullable|string',
+            'status' => 'nullable|in:pending,in_progress,completed',
             'reply_attachment' => 'nullable',
             'reply_attachments' => 'nullable|array',
             'attachments' => 'nullable|array',
         ]);
+
+        $message = trim((string) ($data['message'] ?? ''));
+        $requestedStatus = $data['status'] ?? null;
 
         $storedPaths = [];
         $checkKeys = ['reply_attachments', 'reply_attachment', 'attachments', 'files'];
@@ -447,16 +451,28 @@ class TaskController extends Controller
             }
         }
 
+        if ($message === '' && empty($storedPaths) && (!$requestedStatus || $requestedStatus === $task->status)) {
+            return back()->with('error', 'Please enter a remark, attach a file, or change the task status.');
+        }
+
+        $statusUpdated = false;
+        if ($requestedStatus && $requestedStatus !== $task->status) {
+            $statusUpdated = $this->applyStatusChangeWithRecurrence($task, $requestedStatus, $request->user());
+        }
+
         $firstPath = count($storedPaths) > 0 ? $storedPaths[0] : null;
+        $replyMessage = $message !== ''
+            ? $message
+            : ($statusUpdated ? 'Status updated to ' . strtoupper(str_replace('_', ' ', $requestedStatus)) : 'Attachment uploaded');
 
         $reply = $task->replies()->create([
             'user_id' => $request->user()->id,
-            'message' => $data['message'],
+            'message' => $replyMessage,
             'attachment' => $firstPath,
             'attachments' => $storedPaths,
         ]);
 
-        $task->logHistory('replied', "Reply added: " . Str::limit($data['message'], 50), $request->user()->id);
+        $task->logHistory('replied', "Reply added: " . Str::limit($replyMessage, 50), $request->user()->id);
 
         // Notify task creator and assignees via FCM Push Notification & Email
         $participants = $task->getParticipants($request->user()->id);
@@ -466,7 +482,7 @@ class TaskController extends Controller
             \App\Services\FirebaseNotificationService::sendTaskNotification(
                 $user,
                 'New Reply on Task: ' . $task->title,
-                $request->user()->displayName() . ': ' . Str::limit($data['message'], 60),
+                $request->user()->displayName() . ': ' . Str::limit($replyMessage, 60),
                 $task->id
             );
 
@@ -477,14 +493,90 @@ class TaskController extends Controller
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
                 'success' => true,
-                'message' => 'Reply posted successfully.',
+                'message' => $statusUpdated ? 'Reply posted & task status updated successfully.' : 'Reply posted successfully.',
                 'reply' => $reply->load('user'),
             ]);
         }
 
-        $redirectParams = $request->except(['open_task', 'tab', '_token', 'message', 'reply_attachment', 'reply_attachments', 'attachments']);
+        $redirectParams = $request->except(['open_task', 'tab', '_token', 'message', 'status', 'reply_attachment', 'reply_attachments', 'attachments']);
+        $flashMsg = $statusUpdated
+            ? 'Reply posted and task status updated successfully!'
+            : 'Reply posted successfully and notifications dispatched via Push & Email.';
         return redirect()->route('tasks.index', $redirectParams)
-            ->with('ok', 'Reply posted successfully and notifications dispatched via Push & Email.');
+            ->with('ok', $flashMsg);
+    }
+
+    protected function applyStatusChangeWithRecurrence(Task $task, string $newStatus, User $actor): bool
+    {
+        $oldStatus = $task->status;
+        if ($oldStatus === $newStatus) {
+            return false;
+        }
+
+        $task->update(['status' => $newStatus]);
+
+        $statusLabels = [
+            'pending' => 'Not Started / Pending',
+            'in_progress' => 'In Progress',
+            'completed' => 'Closed / Done',
+        ];
+        $oldLabel = $statusLabels[$oldStatus] ?? $oldStatus;
+        $newLabel = $statusLabels[$newStatus] ?? $newStatus;
+
+        $task->logHistory('status_updated', "Status updated from '{$oldLabel}' to '{$newLabel}' by " . $actor->displayName(), $actor->id);
+
+        $participants = $task->getParticipants($actor->id);
+        foreach ($participants as $notifyUser) {
+            \App\Services\FirebaseNotificationService::sendTaskNotification(
+                $notifyUser,
+                'Task Status Updated: ' . $task->title,
+                "Status changed from '{$oldLabel}' to '{$newLabel}' by " . $actor->displayName(),
+                $task->id
+            );
+            \App\Services\MailService::sendTaskStatusUpdatedMail($notifyUser, $task, $oldStatus, $newStatus, $actor);
+        }
+
+        if ($newStatus === 'completed' && !empty($task->repeat_type) && $task->repeat_type !== 'none') {
+            $baseDate = $task->due_date ? Carbon::parse($task->due_date) : now('Asia/Kolkata');
+            $nextDate = match ($task->repeat_type) {
+                'daily' => $baseDate->copy()->addDay(),
+                'weekly' => $baseDate->copy()->addWeek(),
+                'monthly' => $baseDate->copy()->addMonth(),
+                'quarterly' => $baseDate->copy()->addMonths(3),
+                'half_yearly' => $baseDate->copy()->addMonths(6),
+                'yearly' => $baseDate->copy()->addYear(),
+                default => null,
+            };
+
+            if ($nextDate) {
+                $newTask = Task::create([
+                    'title' => $task->title,
+                    'description' => $task->description,
+                    'client' => $task->client,
+                    'status' => 'pending',
+                    'priority' => $task->priority,
+                    'category_id' => $task->category_id,
+                    'is_pinned' => false,
+                    'due_date' => $nextDate->toDateString(),
+                    'due_time' => $task->due_time,
+                    'repeat_type' => $task->repeat_type,
+                    'department_id' => $task->department_id,
+                    'assigned_to' => $task->assigned_to,
+                    'created_by' => $task->created_by,
+                ]);
+
+                if ($task->assignees()->exists()) {
+                    $newTask->assignees()->sync($task->assignees->pluck('id'));
+                }
+                if ($task->others()->exists()) {
+                    $newTask->others()->sync($task->others->pluck('id'));
+                }
+
+                $newTask->logHistory('created', "Auto-created next recurring task ({$task->repeat_type}) for due date " . $nextDate->format('d M Y') . " because Task #{$task->id} was completed.", $actor->id);
+            }
+        }
+
+        return true;
     }
 
     public function reassign(Request $request, Task $task)

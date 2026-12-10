@@ -80,9 +80,9 @@
     .modal-card-clean {
         background: #ffffff;
         border-radius: 16px;
-        width: 1060px;
+        width: 1120px;
         max-width: 96vw;
-        max-height: 90vh;
+        max-height: 92vh;
         overflow-x: hidden !important;
         overflow-y: auto;
         padding: 18px 24px 20px 24px;
@@ -105,7 +105,6 @@
     .modal-card-clean label {
         display: flex !important;
         margin: 0 !important;
-        padding: 0 !important;
         cursor: pointer;
     }
     .modal-card-clean input[type="checkbox"] {
@@ -114,12 +113,12 @@
         max-width: 16px !important;
         height: 16px !important;
         padding: 0 !important;
-        margin: 0 !important;
+        margin: 2px 0 0 0 !important;
         accent-color: #ea580c;
         cursor: pointer;
         flex-shrink: 0 !important;
         display: inline-block !important;
-        vertical-align: middle;
+        vertical-align: top;
         border: 1.5px solid #cbd5e1;
         border-radius: 4px;
     }
@@ -127,18 +126,18 @@
     /* 4-Column Layout */
     .geofence-modal-grid {
         display: grid;
-        grid-template-columns: 260px 180px 200px 1fr;
+        grid-template-columns: 265px 185px 205px 1fr;
         gap: 12px;
         align-items: stretch;
         width: 100%;
         box-sizing: border-box;
     }
-    @media (max-width: 1024px) {
+    @media (max-width: 1100px) {
         .geofence-modal-grid {
             grid-template-columns: 1fr 1fr;
         }
     }
-    @media (max-width: 640px) {
+    @media (max-width: 680px) {
         .geofence-modal-grid {
             grid-template-columns: 1fr;
         }
@@ -214,12 +213,13 @@
         font-weight: 700;
     }
 
-    /* Column 2 Category items */
+    /* Column 2 & 3 items (ensure checkboxes never clip on scroll) */
     .cat-row-label {
         display: flex !important;
-        align-items: center !important;
+        align-items: flex-start !important;
         gap: 10px !important;
         padding: 6px 8px !important;
+        width: 100%;
         cursor: pointer;
         border-radius: 6px;
         transition: background 0.12s;
@@ -232,16 +232,19 @@
         font-size: 13px;
         font-weight: 500;
         color: #334155;
+        line-height: 1.3;
+        word-break: break-word;
     }
 
-    /* Column 3 Employee rows */
+    /* Column 4 Employee rows: stack long role badge cleanly below full employee name */
     .emp-row-card {
         display: flex;
-        align-items: center;
-        padding: 7px 8px;
+        align-items: flex-start;
+        padding: 8px;
         border-radius: 6px;
         transition: background 0.12s;
         min-width: 0;
+        width: 100%;
     }
     .emp-row-card:hover {
         background: #f8fafc;
@@ -252,6 +255,7 @@
         gap: 10px !important;
         width: 100% !important;
         min-width: 0 !important;
+        padding: 0 !important;
         cursor: pointer;
         user-select: none;
     }
@@ -260,30 +264,36 @@
         min-width: 0;
         display: flex;
         flex-direction: column;
-        gap: 2px;
+        gap: 3px;
     }
     .emp-row-head {
         display: flex;
-        align-items: center;
-        gap: 8px;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 3px;
         min-width: 0;
+        width: 100%;
     }
     .emp-name-text {
         font-size: 12.5px;
         font-weight: 700;
         color: #1e293b;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        line-height: 1.3;
+        white-space: normal;
+        word-break: break-word;
     }
     .emp-badge {
-        font-size: 10px;
+        font-size: 9.5px;
         font-weight: 700;
         padding: 2px 7px;
-        border-radius: 10px;
+        border-radius: 8px;
         text-transform: uppercase;
         letter-spacing: 0.3px;
-        flex-shrink: 0;
+        display: inline-block;
+        max-width: 100%;
+        white-space: normal;
+        word-break: break-word;
+        line-height: 1.25;
     }
     .emp-badge.incharge {
         background: #e0f2fe;
@@ -508,11 +518,11 @@
 
                             <!-- Search Location Group (visible when Away is selected) -->
                             <div id="searchLocationGroup" style="display: none; margin-bottom: 12px; position: relative;">
-                                <div style="font-size: 12px; font-weight: 600; color: #2563eb; margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center;">
-                                    <span>Search Location / Landmark / Google Maps</span>
-                                    <span style="font-size: 11px; font-weight: normal; color: #64748b"><i class="fa-solid fa-location-crosshairs"></i> Place name or Google Maps link</span>
+                                <div style="font-size: 12px; font-weight: 600; color: #2563eb; margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
+                                    <span>Search Location (Google Maps)</span>
+                                    <span style="font-size: 10.5px; font-weight: normal; color: #64748b"><i class="fa-solid fa-location-crosshairs"></i> Place or Maps link</span>
                                 </div>
-                                <input type="text" id="locationSearchInput" class="modal-form-input" placeholder="Type place (e.g. Happy Excelencia, SNS Atria) or paste Google Maps URL..." oninput="searchLocationQuery(this.value)">
+                                <input type="text" id="locationSearchInput" class="modal-form-input" placeholder="Search place (like Google Maps) or paste Maps link..." autocomplete="off" oninput="searchLocationQuery(this.value)">
                                 <div id="locationSuggestList" style="position: absolute; top: 100%; left: 0; right: 0; background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; box-shadow: 0 10px 25px rgba(0,0,0,0.18); max-height: 220px; overflow-y: auto; z-index: 1000; display: none;"></div>
                             </div>
 
@@ -549,7 +559,7 @@
                         <span>Companies (<span id="compSelectedCount">0</span> selected)</span>
                     </div>
 
-                    <div class="clean-scrollbar" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding-right: 4px;">
+                    <div class="clean-scrollbar" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding: 2px 6px 2px 4px;">
                         @foreach($companies as $comp)
                             <label class="cat-row-label">
                                 <input type="checkbox" name="assigned_companies[]" value="{{ $comp->id }}" class="comp-checkbox" data-comp-id="{{ $comp->id }}" onchange="handleCompanyCheck({{ $comp->id }}, this.checked)">
@@ -566,7 +576,7 @@
                         <span>Departments (<span id="deptSelectedCount">0</span> selected)</span>
                     </div>
 
-                    <div class="clean-scrollbar" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding-right: 4px;">
+                    <div class="clean-scrollbar" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding: 2px 6px 2px 4px;">
                         @foreach($departments as $dept)
                             <label class="cat-row-label">
                                 <input type="checkbox" name="assigned_departments[]" value="{{ $dept->id }}" class="dept-checkbox" data-dept-id="{{ $dept->id }}" onchange="handleDepartmentCheck({{ $dept->id }}, this.checked)">
@@ -824,76 +834,6 @@
         }
     }
 
-    const SURAT_LANDMARKS = [
-        { title: 'Happy Excelencia', address: 'Maharana Pratap Road, near SNS Atria, Vesu, Rundh, Surat, Gujarat 395007', lat: '21.146306', lon: '72.768614', keywords: ['happy excelencia', 'happy excellencia', 'happy excellence', 'sns atria', 'maharana pratap road', 'rundh', 'vesu'] },
-        { title: 'SNS Atria', address: 'Maharana Pratap Road, Vesu, Surat, Gujarat 395007', lat: '21.147378', lon: '72.768664', keywords: ['sns atria', 'atria vesu'] },
-        { title: 'Happy Residency (Vesu)', address: 'Udhana - Magdalla Rd, opp. Safal Square, Vesu, Surat, Gujarat 395007', lat: '21.146406', lon: '72.763138', keywords: ['happy residency', 'happy residency vesu', 'safal square'] },
-        { title: 'Happy Residency (Amroli)', address: 'Kosad - Amroli Rd, Amroli, Surat, Gujarat 394107', lat: '21.248300', lon: '72.859600', keywords: ['happy residency', 'happy residency amroli', 'amroli'] },
-        { title: 'Happy Home Residency (Pal)', address: 'Pal Gam Road, Near Gaurav Path, Pal, Surat, Gujarat 394510', lat: '21.196500', lon: '72.768200', keywords: ['happy home residency', 'happy residency pal'] },
-        { title: 'Happy Home Residency (Vesu)', address: 'VIP Road, Vesu, Surat, Gujarat 395007', lat: '21.149200', lon: '72.774500', keywords: ['happy home residency vesu', 'happy home residency'] },
-        { title: 'Happy Residency (Adajan)', address: 'Anand Mahal Road, Adajan, Surat, Gujarat 395009', lat: '21.195000', lon: '72.793000', keywords: ['happy residency adajan', 'happy residency'] },
-        { title: 'Happy Residency (Dindoli)', address: 'Kharwasa Road, Dindoli, Surat, Gujarat 394210', lat: '21.142000', lon: '72.871000', keywords: ['happy residency dindoli', 'happy residency'] },
-        { title: 'Happy Elegance', address: 'Vesu Main Road, Vesu, Surat, Gujarat 395007', lat: '21.148500', lon: '72.772500', keywords: ['happy elegance'] },
-        { title: 'Happy Goldmines', address: 'Near V.I.P. Road, Vesu, Surat, Gujarat 395007', lat: '21.142000', lon: '72.781000', keywords: ['happy goldmines'] },
-        { title: 'Kohinoor Textile Market', address: 'Ring Road, Sahara Darwaja, Begumpura, Surat, Gujarat 395002', lat: '21.191200', lon: '72.846800', keywords: ['kohinoor', 'kohinoor market', 'kohinoor textile market', 'textile market', 'ring road', 'sahara darwaja'] },
-        { title: 'Kohinoor AC Market', address: 'Opp. JJ Market, Ring Road, Surat, Gujarat 395002', lat: '21.191800', lon: '72.847500', keywords: ['kohinoor', 'kohinoor ac market', 'kohinoor market', 'ring road'] },
-        { title: 'Millennium Textile Market', address: 'Ring Road, Sahara Darwaja, Surat, Gujarat 395002', lat: '21.192500', lon: '72.848200', keywords: ['millennium', 'millennium market', 'ring road'] },
-        { title: 'Millennium 2 Textile Market', address: 'B/h Millennium Market, Ring Road, Surat, Gujarat 395002', lat: '21.193000', lon: '72.849000', keywords: ['millennium 2', 'millennium market', 'ring road'] },
-        { title: 'Bombay Textile Market', address: 'Umarwada, Surat, Gujarat 395010', lat: '21.195000', lon: '72.852000', keywords: ['bombay', 'bombay market', 'umarwada'] },
-        { title: 'Surat Textile Market (STM)', address: 'Ring Road, Surat, Gujarat 395002', lat: '21.190500', lon: '72.845500', keywords: ['stm', 'surat textile market', 'ring road'] },
-        { title: 'Radharaman Textile Market', address: 'Saroli, Surat, Gujarat 395010', lat: '21.196000', lon: '72.875000', keywords: ['radharaman', 'radha raman', 'saroli'] },
-        { title: 'J.J. Textile Market', address: 'Ring Road, Surat, Gujarat 395002', lat: '21.191500', lon: '72.846000', keywords: ['jj market', 'jj textile market', 'ring road'] },
-        { title: 'Raghukul Textile Market', address: 'Ring Road, Surat, Gujarat 395002', lat: '21.190800', lon: '72.845000', keywords: ['raghukul', 'raghukul market', 'ring road'] },
-        { title: 'Avadh Textile Market', address: 'Sahara Darwaja, Ring Road, Surat, Gujarat 395002', lat: '21.193500', lon: '72.850500', keywords: ['avadh', 'avadh market', 'sahara darwaja'] },
-        { title: 'Shree Kuberji Textile Market', address: 'Delhi Gate, Ring Road, Surat, Gujarat 395003', lat: '21.198000', lon: '72.841000', keywords: ['kuberji', 'kuberji market', 'delhi gate'] },
-        { title: 'Universal Textile Market', address: 'Ring Road, Surat, Gujarat 395002', lat: '21.192000', lon: '72.847000', keywords: ['universal', 'universal market', 'ring road'] },
-        { title: 'Japan Market', address: 'Ring Road, Delhi Gate, Surat, Gujarat 395003', lat: '21.197500', lon: '72.840500', keywords: ['japan market', 'delhi gate'] },
-        { title: 'New TT Market', address: 'Ring Road, Surat, Gujarat 395002', lat: '21.191000', lon: '72.846500', keywords: ['tt market', 'new tt market', 'ring road'] },
-        { title: 'Kamla Market', address: 'Ring Road, Begumpura, Surat, Gujarat 395002', lat: '21.190000', lon: '72.844500', keywords: ['kamla market', 'ring road'] },
-        { title: 'Tirupati Textile Market', address: 'Ring Road, Surat, Gujarat 395002', lat: '21.191500', lon: '72.846200', keywords: ['tirupati', 'tirupati market', 'ring road'] },
-        { title: 'Shree Mahavir Textile Market', address: 'Ring Road, Surat, Gujarat 395002', lat: '21.192200', lon: '72.847800', keywords: ['mahavir', 'mahavir market', 'ring road'] },
-        { title: 'Sahara Darwaja Market Area', address: 'Sahara Darwaja, Surat, Gujarat 395002', lat: '21.194000', lon: '72.851000', keywords: ['sahara darwaja', 'sahara market'] },
-        { title: 'Varachha Main Road Diamond Market', address: 'Varachha Road, Surat, Gujarat 395006', lat: '21.211000', lon: '72.857000', keywords: ['varachha', 'diamond market', 'mini bazar'] },
-        { title: 'Katargam GIDC Industrial Area', address: 'Katargam, Surat, Gujarat 395004', lat: '21.228000', lon: '72.835000', keywords: ['katargam', 'katargam gidc'] },
-        { title: 'Pandesara GIDC Industrial Estate', address: 'Pandesara, Surat, Gujarat 394221', lat: '21.135000', lon: '72.825000', keywords: ['pandesara', 'pandesara gidc'] },
-        { title: 'Sachin GIDC Industrial Area', address: 'Sachin, Surat, Gujarat 394230', lat: '21.075000', lon: '72.865000', keywords: ['sachin', 'sachin gidc'] },
-        { title: 'Udhna Udyog Nagar', address: 'Udhna, Surat, Gujarat 394210', lat: '21.162000', lon: '72.838000', keywords: ['udhna', 'udhna udyog nagar'] },
-        { title: 'Adajan Gam / L.P. Savani Road', address: 'Adajan, Surat, Gujarat 395009', lat: '21.198000', lon: '72.795000', keywords: ['adajan', 'lp savani'] },
-        { title: 'Vesu / VIP Road', address: 'Vesu, Surat, Gujarat 395007', lat: '21.145000', lon: '72.785000', keywords: ['vesu', 'vip road'] },
-        { title: 'Ghod Dod Road', address: 'Athwa, Surat, Gujarat 395007', lat: '21.175000', lon: '72.805000', keywords: ['ghod dod road', 'athwa'] },
-        { title: 'Majura Gate', address: 'Ring Road, Majura, Surat, Gujarat 395002', lat: '21.178000', lon: '72.821000', keywords: ['majura gate', 'majura'] },
-        { title: 'Delhi Gate', address: 'Ring Road, Surat, Gujarat 395003', lat: '21.199000', lon: '72.839000', keywords: ['delhi gate'] },
-        { title: 'Surat Railway Station', address: 'Station Road, Surat, Gujarat 395003', lat: '21.205000', lon: '72.841000', keywords: ['railway station', 'station road', 'surat station'] },
-        { title: 'Saroli Textile Hub', address: 'Saroli, Surat, Gujarat 395010', lat: '21.197000', lon: '72.879000', keywords: ['saroli', 'saroli market'] }
-    ];
-
-    function scoreQueryMatch(queryLower, title, label) {
-        const t = (title || '').toLowerCase();
-        const l = (label || '').toLowerCase();
-        const combined = t + ' ' + l;
-        const words = queryLower.split(/\s+/).filter(w => w.length > 1);
-        let score = 0;
-
-        if (t === queryLower) score += 4000;
-        else if (t.startsWith(queryLower)) score += 3200;
-        else if (t.includes(queryLower)) score += 2500;
-        else if (combined.includes(queryLower)) score += 1800;
-
-        if (words.length > 0) {
-            let matchedInTitle = 0;
-            let matchedAny = 0;
-            words.forEach(w => {
-                if (t.includes(w)) matchedInTitle++;
-                if (combined.includes(w)) matchedAny++;
-                // Mild prefix match (e.g. excelencia <-> excellen)
-                else if (w.length >= 5 && combined.includes(w.substring(0, 5))) matchedAny += 0.6;
-            });
-            score += matchedInTitle * 900 + matchedAny * 600;
-            if (matchedAny >= words.length) score += 1200;
-        }
-        return score;
-    }
-
     let suggestTimeout = null;
     function searchLocationQuery(query) {
         clearTimeout(suggestTimeout);
@@ -905,13 +845,12 @@
 
         suggestTimeout = setTimeout(async () => {
             const rawQ = query.trim();
-            const q = rawQ.toLowerCase();
-            list.innerHTML = '<div style="padding:10px 14px;font-size:12px;color:#64748b"><i class="fa-solid fa-spinner fa-spin" style="color:#2563eb;margin-right:6px"></i> Searching Google / Maps & Indian places for "' + escapeHtml(rawQ) + '"...</div>';
+            list.innerHTML = '<div style="padding:10px 14px;font-size:12px;color:#64748b"><i class="fa-solid fa-spinner fa-spin" style="color:#2563eb;margin-right:6px"></i> Searching Google Maps locations...</div>';
             list.style.display = 'block';
 
             let items = [];
 
-            // 0. Google Maps URL or raw coordinates match (e.g. ".../@21.1463,72.7686..." or "21.1464, 72.7631")
+            // 0. Google Maps URL or raw coordinates match
             const gMapUrlMatch = rawQ.match(/@([-+]?[0-9]*\.?[0-9]+),([-+]?[0-9]*\.?[0-9]+)/) || rawQ.match(/[?&](?:q|ll|query)=([-+]?[0-9]*\.?[0-9]+),([-+]?[0-9]*\.?[0-9]+)/);
             const coordMatch = gMapUrlMatch || rawQ.match(/^\s*([-+]?[0-9]*\.?[0-9]+)\s*,\s*([-+]?[0-9]*\.?[0-9]+)\s*$/);
             if (coordMatch) {
@@ -922,87 +861,32 @@
                     lon: cLon,
                     title: gMapUrlMatch ? `Google Maps Pin (${cLat}, ${cLon})` : `Coordinates: ${cLat}, ${cLon}`,
                     label: `Exact GPS: Latitude ${cLat}, Longitude ${cLon}`,
-                    isSuratVerified: true,
                     priorityScore: 9000
                 });
             }
 
-            // 1. Local Surat catalog (strict word/phrase match only - prevents unrelated "Happy Residency" hijacking "Happy Excelencia")
-            const queryWords = q.split(/\s+/).filter(w => w.length > 1);
-            SURAT_LANDMARKS.forEach(lm => {
-                const titleLower = lm.title.toLowerCase();
-                const addrLower = lm.address.toLowerCase();
-                const haystack = (titleLower + ' ' + addrLower + ' ' + lm.keywords.join(' ')).toLowerCase();
-                const matchesPhrase = titleLower.includes(q) || addrLower.includes(q) || lm.keywords.some(k => k === q || q === k || (q.length >= 6 && k.includes(q)));
-                const allWordsMatch = queryWords.length > 0 && queryWords.every(w => haystack.includes(w));
-                if (matchesPhrase || allWordsMatch) {
-                    const rel = scoreQueryMatch(q, lm.title, lm.address);
-                    items.push({
-                        lat: lm.lat,
-                        lon: lm.lon,
-                        title: lm.title,
-                        label: lm.address,
-                        isSuratVerified: true,
-                        priorityScore: rel + 500
-                    });
-                }
-            });
-
-            // 2. Backend Multi-Engine Place Search (Google Places API + ArcGIS World Geocoder + Photon + Nominatim)
+            // 1. Backend Google Places API (New) + fallback geocoders
             try {
                 const apiUrl = `{{ route('tracking.locations.search') }}?q=${encodeURIComponent(rawQ)}`;
                 const apiRes = await fetch(apiUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
                 if (apiRes.ok) {
                     const apiJson = await apiRes.json();
                     if (Array.isArray(apiJson.results)) {
-                        apiJson.results.forEach(r => {
-                            const rel = scoreQueryMatch(q, r.title, r.label);
-                            const geoBonus = r.isSuratVerified ? 350 : 0;
-                            const srcBonus = r.source === 'google' ? 400 : 150;
+                        apiJson.results.forEach((r, idx) => {
                             items.push({
                                 lat: String(r.lat),
                                 lon: String(r.lon),
                                 title: r.title || rawQ,
                                 label: r.label || '',
-                                isSuratVerified: !!r.isSuratVerified,
-                                priorityScore: rel + geoBonus + srcBonus
+                                source: r.source || '',
+                                priorityScore: (r.baseScore || 1000) - idx * 10
                             });
                         });
                     }
                 }
             } catch (e) {}
 
-            // 3. Direct OpenStreetMap Nominatim fallback if needed
-            if (items.length < 4) {
-                try {
-                    const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&viewbox=72.65,21.05,73.05,21.35&bounded=0&q=${encodeURIComponent(rawQ)}&limit=6&addressdetails=1`;
-                    const sRes = await fetch(nomUrl);
-                    if (sRes.ok) {
-                        const data = await sRes.json();
-                        if (Array.isArray(data)) {
-                            data.forEach(r => {
-                                const label = r.display_name || '';
-                                const labelLower = label.toLowerCase();
-                                if (labelLower.includes('bangladesh') || labelLower.includes('pakistan') || labelLower.includes('dhaka')) {
-                                    return;
-                                }
-                                const title = label.split(',')[0] || label;
-                                const isSurat = labelLower.includes('surat');
-                                items.push({
-                                    lat: parseFloat(r.lat).toFixed(6),
-                                    lon: parseFloat(r.lon).toFixed(6),
-                                    title: title,
-                                    label: label,
-                                    isSuratVerified: isSurat,
-                                    priorityScore: scoreQueryMatch(q, title, label) + (isSurat ? 300 : 50)
-                                });
-                            });
-                        }
-                    }
-                } catch (e) {}
-            }
-
-            // Deduplicate items based on coordinates and sort by highest query relevance score first
+            // Deduplicate based on coordinates + title while preserving order
             items.sort((a, b) => (b.priorityScore || 0) - (a.priorityScore || 0));
             const uniqueItems = [];
             const seen = new Set();
@@ -1024,18 +908,11 @@
                     item.style.borderBottom = '1px solid #f1f5f9';
                     item.style.lineHeight = '1.35';
 
-                    const badgeHtml = it.isSuratVerified 
-                        ? `<span style="background:#dcfce7;color:#166534;font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;margin-left:6px;border:1px solid #bbf7d0"><i class="fa-solid fa-location-dot"></i> Surat Verified</span>` 
-                        : '';
-
                     item.innerHTML = `<div style="display:flex;align-items:flex-start;gap:8px">
-                        <i class="fa-solid fa-location-dot" style="color:${it.isSuratVerified ? '#16a34a' : '#ef4444'};font-size:13px;margin-top:2px"></i>
-                        <div style="flex:1">
-                            <div style="display:flex;align-items:center;justify-content:space-between">
-                                <b style="color:#0f172a">${escapeHtml(it.title)}</b>
-                                ${badgeHtml}
-                            </div>
-                            <div style="font-size:11px;color:#64748b;margin-top:2px">${escapeHtml(it.label)}</div>
+                        <i class="fa-solid fa-location-dot" style="color:#ef4444;font-size:13px;margin-top:2px;flex-shrink:0"></i>
+                        <div style="flex:1;min-width:0">
+                            <div style="font-weight:700;color:#0f172a;word-break:break-word">${escapeHtml(it.title)}</div>
+                            <div style="font-size:11px;color:#64748b;margin-top:2px;word-break:break-word">${escapeHtml(it.label)}</div>
                         </div>
                     </div>`;
                     item.onmouseover = function() { this.style.background = '#f8fafc'; };
@@ -1045,7 +922,7 @@
                         document.getElementById('fieldLongitude').value = it.lon;
                         document.getElementById('dispLat').textContent = it.lat;
                         document.getElementById('dispLng').textContent = it.lon;
-                        document.getElementById('fieldAddress').value = it.title + ' — ' + it.label;
+                        document.getElementById('fieldAddress').value = it.label && !it.label.startsWith(it.title) ? (it.title + ' — ' + it.label) : (it.label || it.title);
                         if (typeof overviewMap !== 'undefined' && overviewMap) {
                             overviewMap.setView([parseFloat(it.lat), parseFloat(it.lon)], 16);
                         }
@@ -1055,10 +932,10 @@
                 });
                 list.style.display = 'block';
             } else {
-                list.innerHTML = '<div style="padding:10px 14px;font-size:12px;color:#94a3b8;text-align:center">No location found for "' + escapeHtml(query) + '". Try searching with specific market name or Surat area.</div>';
+                list.innerHTML = '<div style="padding:10px 14px;font-size:12px;color:#94a3b8;text-align:center">No location found for "' + escapeHtml(query) + '". Try typing the full Google Maps place name or paste a Google Maps URL.</div>';
                 list.style.display = 'block';
             }
-        }, 250);
+        }, 280);
     }
 
     function escapeHtml(text) {

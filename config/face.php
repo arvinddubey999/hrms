@@ -14,15 +14,16 @@ return [
     'embedding_dim' => (int) env('FACE_EMBEDDING_DIM', 192),
 
     // Cosine similarity thresholds for L2-normalized MobileFaceNet 192-d vectors:
-    // Genuine same-person faces typically score 0.68 - 0.94; impostors score < 0.48.
-    'self_threshold' => (float) env('FACE_SELF_THRESHOLD', 0.62),
-    'auto_threshold' => (float) env('FACE_AUTO_THRESHOLD', 0.65),
+    // Genuine same-person faces typically score 0.76 - 0.94; close siblings/relatives often score 0.48 - 0.68.
+    'self_threshold' => (float) env('FACE_SELF_THRESHOLD', 0.72),
+    'auto_threshold' => (float) env('FACE_AUTO_THRESHOLD', 0.74),
 
     // Minimum separation between #1 and #2 matching employees in auto-detect mode.
-    'auto_margin' => (float) env('FACE_AUTO_MARGIN', 0.08),
+    'auto_margin' => (float) env('FACE_AUTO_MARGIN', 0.09),
 
-    // Minimum consecutive consistent frames validated on device.
-    'min_consistent_frames' => (int) env('FACE_MIN_FRAMES', 2),
+    // Minimum consecutive consistent frames & active liveness gate validated on device.
+    'min_consistent_frames' => (int) env('FACE_MIN_FRAMES', 3),
+    'require_liveness' => (bool) env('FACE_REQUIRE_LIVENESS', true),
 
     // Per-user / per-IP API rate limit for biometric punch attempts.
     'rate_limit_per_minute' => (int) env('FACE_RATE_LIMIT', 30),

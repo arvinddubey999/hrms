@@ -426,14 +426,17 @@ class TaskController extends Controller
 
     public function reply(Request $request, Task $task)
     {
+        $u = $request->user();
         $data = $request->validate([
             'message' => 'nullable|string',
+            'status' => 'nullable|in:pending,in_progress,completed',
             'reply_attachment' => 'nullable|file|max:10240',
             'reply_attachments' => 'nullable|array',
             'reply_attachments.*' => 'nullable|file|max:10240',
         ]);
 
         $message = trim($data['message'] ?? '');
+        $requestedStatus = $data['status'] ?? null;
         $storedPaths = [];
 
         if ($request->hasFile('reply_attachments')) {
@@ -446,34 +449,113 @@ class TaskController extends Controller
             $storedPaths[] = $request->file('reply_attachment')->store('task_replies', 'public');
         }
 
-        if (empty($message) && empty($storedPaths)) {
-            return response()->json(['message' => 'Remark text or attachment is required.'], 422);
+        $statusWillChange = !empty($requestedStatus) && $requestedStatus !== $task->status;
+
+        if (empty($message) && empty($storedPaths) && !$statusWillChange) {
+            return response()->json(['message' => 'Remark text, attachment, or status change is required.'], 422);
         }
 
+        if ($statusWillChange) {
+            $allowedStatus = $task->assigned_to === $u->id
+                || $task->created_by === $u->id
+                || $task->others()->where('users.id', $u->id)->exists()
+                || $task->assignees()->where('users.id', $u->id)->exists()
+                || $u->isAdmin()
+                || $u->isSuperAdmin()
+                || $u->hasPermission('tasks.manage');
+
+            if (!$allowedStatus) {
+                return response()->json(['message' => 'You do not have permission to change task status.'], 403);
+            }
+
+            $oldStatus = $task->status;
+            $task->update(['status' => $requestedStatus]);
+            $statusLabels = [
+                'pending' => 'Pending',
+                'in_progress' => 'In Progress',
+                'completed' => 'Completed',
+            ];
+            $oldLabel = $statusLabels[$oldStatus] ?? $oldStatus;
+            $newLabel = $statusLabels[$requestedStatus] ?? $requestedStatus;
+            $task->logHistory('status_updated', "Status updated from '{$oldLabel}' to '{$newLabel}' by " . $u->displayName(), $u->id);
+
+            $participants = $task->getParticipants($u->id);
+            foreach ($participants as $notifyUser) {
+                FirebaseNotificationService::sendTaskNotification(
+                    $notifyUser,
+                    'Task Status Updated: ' . $task->title,
+                    "Status changed from '{$oldLabel}' to '{$newLabel}' by " . $u->displayName(),
+                    $task->id
+                );
+                MailService::sendTaskStatusUpdatedMail($notifyUser, $task, $oldStatus, $requestedStatus, $u);
+            }
+
+            if ($requestedStatus === 'completed' && !empty($task->repeat_type) && $task->repeat_type !== 'none') {
+                $baseDate = $task->due_date ? Carbon::parse($task->due_date) : now('Asia/Kolkata');
+                $nextDate = match ($task->repeat_type) {
+                    'daily' => $baseDate->copy()->addDay(),
+                    'weekly' => $baseDate->copy()->addWeek(),
+                    'monthly' => $baseDate->copy()->addMonth(),
+                    'quarterly' => $baseDate->copy()->addMonths(3),
+                    'half_yearly' => $baseDate->copy()->addMonths(6),
+                    'yearly' => $baseDate->copy()->addYear(),
+                    default => null,
+                };
+                if ($nextDate) {
+                    $newTask = Task::create([
+                        'title' => $task->title,
+                        'description' => $task->description,
+                        'client' => $task->client,
+                        'status' => 'pending',
+                        'priority' => $task->priority,
+                        'category_id' => $task->category_id,
+                        'is_pinned' => false,
+                        'due_date' => $nextDate->toDateString(),
+                        'due_time' => $task->due_time,
+                        'repeat_type' => $task->repeat_type,
+                        'department_id' => $task->department_id,
+                        'assigned_to' => $task->assigned_to,
+                        'created_by' => $task->created_by,
+                    ]);
+                    if ($task->assignees()->exists()) {
+                        $newTask->assignees()->sync($task->assignees->pluck('id'));
+                    }
+                    if ($task->others()->exists()) {
+                        $newTask->others()->sync($task->others->pluck('id'));
+                    }
+                    $newTask->logHistory('created', "Auto-created recurring task ({$task->repeat_type}) for " . $nextDate->format('d M Y') . " as Task #{$task->id} was completed.", $u->id);
+                }
+            }
+        }
+
+        $replyMessage = $message !== ''
+            ? $message
+            : ($statusWillChange ? 'Status updated to ' . strtoupper(str_replace('_', ' ', $requestedStatus)) : 'Attachment uploaded');
+
         $reply = $task->replies()->create([
-            'user_id' => $request->user()->id,
-            'message' => $message ?: 'Attachment uploaded',
+            'user_id' => $u->id,
+            'message' => $replyMessage,
             'attachment' => !empty($storedPaths) ? $storedPaths[0] : null,
             'attachments' => $storedPaths,
         ]);
 
-        $task->logHistory('replied', "Reply added: " . Str::limit($reply->message, 50), $request->user()->id);
+        $task->logHistory('replied', "Reply added: " . Str::limit($reply->message, 50), $u->id);
 
         // Notify participants
-        $participants = $task->getParticipants($request->user()->id);
-        foreach ($participants as $u) {
+        $participants = $task->getParticipants($u->id);
+        foreach ($participants as $notifyUser) {
             FirebaseNotificationService::sendTaskNotification(
-                $u,
+                $notifyUser,
                 'New Reply on Task: ' . $task->title,
-                $request->user()->displayName() . ': ' . Str::limit($reply->message, 60),
+                $u->displayName() . ': ' . Str::limit($reply->message, 60),
                 $task->id
             );
-            MailService::sendTaskReplyMail($u, $task, $reply, $request->user());
+            MailService::sendTaskReplyMail($notifyUser, $task, $reply, $u);
         }
 
         return response()->json([
             'ok' => true,
-            'message' => 'Reply posted successfully!',
+            'message' => $statusWillChange ? 'Remark posted and task status updated!' : 'Reply posted successfully!',
             'data' => $this->formatTask($task->fresh(['creator', 'assignee', 'assignees', 'others', 'department', 'category', 'replies.user', 'attachments.user', 'histories.user'])),
         ]);
     }

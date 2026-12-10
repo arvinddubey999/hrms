@@ -272,7 +272,8 @@ class TrackingController extends Controller
         ]);
 
         if (empty($data['name'])) {
-            $data['name'] = !empty($data['address']) ? \Illuminate\Support\Str::limit($data['address'], 30) : 'Geofence ' . date('Y-m-d H:i');
+            $rawTitle = !empty($data['address']) ? trim(\Illuminate\Support\Str::before($data['address'], ' — ')) : '';
+            $data['name'] = !empty($rawTitle) ? \Illuminate\Support\Str::limit($rawTitle, 60) : 'Geofence ' . date('Y-m-d H:i');
         }
 
         if (empty($data['company_id']) && !empty($data['assigned_companies'])) {
@@ -309,7 +310,8 @@ class TrackingController extends Controller
         ]);
 
         if (empty($data['name'])) {
-            $data['name'] = !empty($data['address']) ? \Illuminate\Support\Str::limit($data['address'], 30) : $geofence->name;
+            $rawTitle = !empty($data['address']) ? trim(\Illuminate\Support\Str::before($data['address'], ' — ')) : '';
+            $data['name'] = !empty($rawTitle) ? \Illuminate\Support\Str::limit($rawTitle, 60) : $geofence->name;
         }
 
         if (empty($data['company_id']) && !empty($data['assigned_companies'])) {

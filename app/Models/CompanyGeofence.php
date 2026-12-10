@@ -60,14 +60,14 @@ class CompanyGeofence extends Model
             return false;
         }
 
-        // 2. Company filter check
+        // 2. Company filter check (must match employee's assigned company on Edit Staff Member)
         if (!empty($this->assigned_companies)) {
             $compIds = array_map('strval', $this->assigned_companies);
-            if ($user->company_id && !in_array((string) $user->company_id, $compIds, true)) {
+            if (!$user->company_id || !in_array((string) $user->company_id, $compIds, true)) {
                 return false;
             }
         } elseif ($this->company_id) {
-            if ($user->company_id && (int) $user->company_id !== (int) $this->company_id) {
+            if (!$user->company_id || (int) $user->company_id !== (int) $this->company_id) {
                 return false;
             }
         }

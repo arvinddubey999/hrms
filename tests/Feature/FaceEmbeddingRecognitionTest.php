@@ -3,10 +3,13 @@
 namespace Tests\Feature;
 
 use App\Models\Company;
+use App\Models\CompanyGeofence;
 use App\Models\FaceEmbedding;
 use App\Models\FaceImage;
+use App\Models\Task;
 use App\Models\User;
 use App\Services\FaceService;
+use App\Services\GeoService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
@@ -80,9 +83,23 @@ class FaceEmbeddingRecognitionTest extends TestCase
                 'lng' => 72.8311,
                 'face_embedding' => $vecB,
                 'face_model_version' => 'mobilefacenet_192_v1',
-                'liveness_frames' => 2,
+                'liveness_frames' => 3,
+                'liveness_verified' => true,
             ]);
         $resB->assertStatus(422);
+
+        // 1b. Static photo / unverified liveness rejected strictly
+        $spoofRes = $this->withHeaders(['Authorization' => 'Bearer ' . $empA->api_token])
+            ->postJson('/api/attendance/punch', [
+                'type' => 'in',
+                'lat' => 21.1702,
+                'lng' => 72.8311,
+                'face_embedding' => $vecA,
+                'face_model_version' => 'mobilefacenet_192_v1',
+                'liveness_frames' => 2,
+                'liveness_verified' => false,
+            ]);
+        $spoofRes->assertStatus(422);
 
         // 2. Wrong face (empB's face under empA's login) rejected strictly
         $wrongRes = $this->withHeaders(['Authorization' => 'Bearer ' . $empA->api_token])
@@ -92,11 +109,12 @@ class FaceEmbeddingRecognitionTest extends TestCase
                 'lng' => 72.8311,
                 'face_embedding' => $vecB,
                 'face_model_version' => 'mobilefacenet_192_v1',
-                'liveness_frames' => 2,
+                'liveness_frames' => 3,
+                'liveness_verified' => true,
             ]);
         $wrongRes->assertStatus(422);
 
-        // 3. Genuine empA face marks punch IN
+        // 3. Genuine empA face with verified liveness marks punch IN
         $okRes = $this->withHeaders(['Authorization' => 'Bearer ' . $empA->api_token])
             ->postJson('/api/attendance/punch', [
                 'type' => 'in',
@@ -104,7 +122,8 @@ class FaceEmbeddingRecognitionTest extends TestCase
                 'lng' => 72.8311,
                 'face_embedding' => $vecA,
                 'face_model_version' => 'mobilefacenet_192_v1',
-                'liveness_frames' => 2,
+                'liveness_frames' => 3,
+                'liveness_verified' => true,
             ]);
         $okRes->assertStatus(200)->assertJsonPath('success', true);
         $this->assertEquals($empA->id, $okRes->json('employee.id'));
@@ -117,7 +136,8 @@ class FaceEmbeddingRecognitionTest extends TestCase
                 'lng' => 72.8311,
                 'face_embedding' => $vecA,
                 'face_model_version' => 'mobilefacenet_192_v1',
-                'liveness_frames' => 2,
+                'liveness_frames' => 3,
+                'liveness_verified' => true,
             ]);
         $dupRes->assertStatus(422);
     }
@@ -146,7 +166,8 @@ class FaceEmbeddingRecognitionTest extends TestCase
                 'lng' => 72.83,
                 'face_embedding' => $vecA,
                 'face_model_version' => 'mobilefacenet_192_v1',
-                'liveness_frames' => 2,
+                'liveness_frames' => 3,
+                'liveness_verified' => true,
             ])->assertStatus(403);
 
         // 2. Unknown face (orthogonal to both) must be rejected
@@ -157,10 +178,11 @@ class FaceEmbeddingRecognitionTest extends TestCase
                 'lng' => 72.83,
                 'face_embedding' => $unknownVec,
                 'face_model_version' => 'mobilefacenet_192_v1',
-                'liveness_frames' => 2,
+                'liveness_frames' => 3,
+                'liveness_verified' => true,
             ])->assertStatus(422);
 
-        // 3. Ambiguous face (scores ~0.707 against both EmpA and EmpB -> margin 0.0 < 0.08) must be rejected
+        // 3. Ambiguous face (scores ~0.707 against both EmpA and EmpB -> below 0.74 threshold and 0 margin) must be rejected
         $ambiguousRaw = array_fill(0, 192, 0.0);
         $ambiguousRaw[5] = 1.0;
         $ambiguousRaw[25] = 0.99; // margin ~0.007
@@ -171,7 +193,8 @@ class FaceEmbeddingRecognitionTest extends TestCase
                 'lng' => 72.83,
                 'face_embedding' => $ambiguousVec,
                 'face_model_version' => 'mobilefacenet_192_v1',
-                'liveness_frames' => 2,
+                'liveness_frames' => 3,
+                'liveness_verified' => true,
             ])->assertStatus(422);
 
         // 4. Genuine EmpA vector with spoofed employee_id=EmpB MUST still mark EmpA, NOT trust client employee_id
@@ -183,7 +206,8 @@ class FaceEmbeddingRecognitionTest extends TestCase
                 'employee_id' => $empB->id,
                 'face_embedding' => $probeA,
                 'face_model_version' => 'mobilefacenet_192_v1',
-                'liveness_frames' => 2,
+                'liveness_frames' => 3,
+                'liveness_verified' => true,
             ]);
         $ok->assertStatus(200);
         $this->assertEquals($empA->id, $ok->json('employee.id'));
@@ -221,5 +245,67 @@ class FaceEmbeddingRecognitionTest extends TestCase
             ->getJson('/api/face-embeddings/pending')
             ->assertStatus(200)
             ->assertJsonPath('pending_count', 0);
+    }
+
+    public function test_strict_company_geofence_radius_and_task_reply_status_update(): void
+    {
+        $companyA = Company::create(['name' => 'Company A']);
+        $companyB = Company::create(['name' => 'Company B']);
+
+        // Create IDs 1 & 2 first since User::isSuperAdmin treats IDs 1 & 2 as Super Admin
+        $this->makeUser(['role' => 'super_admin', 'company_id' => $companyA->id]);
+        $this->makeUser(['role' => 'admin', 'company_id' => $companyA->id]);
+
+        $empA = $this->makeUser([
+            'company_id' => $companyA->id,
+            'punch_from' => 'geofence',
+            'ai_selfie' => false,
+        ]);
+
+        CompanyGeofence::create([
+            'company_id' => $companyA->id,
+            'assigned_companies' => [$companyA->id],
+            'name' => 'Company A Plant',
+            'address' => 'Plant Address',
+            'latitude' => 21.170000,
+            'longitude' => 72.830000,
+            'radius' => 100,
+            'status' => 'active',
+        ]);
+
+        CompanyGeofence::create([
+            'company_id' => $companyB->id,
+            'assigned_companies' => [$companyB->id],
+            'name' => 'Company B Plant',
+            'address' => 'Other Company Plant',
+            'latitude' => 21.250000,
+            'longitude' => 72.900000,
+            'radius' => 100,
+            'status' => 'active',
+        ]);
+
+        // Inside 100m of Company A -> allowed
+        $this->assertTrue(GeoService::insideOffice(21.170300, 72.830000, null, $empA));
+        // ~220m away from Company A (would have passed with old +150m/300m buffer) -> strictly rejected
+        $this->assertFalse(GeoService::insideOffice(21.172000, 72.830000, null, $empA));
+        // At Company B geofence -> rejected because empA belongs to Company A
+        $this->assertFalse(GeoService::insideOffice(21.250000, 72.900000, null, $empA));
+
+        // API task reply + status update together
+        $task = Task::create([
+            'title' => 'Verify Combined Reply & Status',
+            'status' => 'pending',
+            'priority' => 'medium',
+            'assigned_to' => $empA->id,
+            'created_by' => $empA->id,
+        ]);
+
+        $replyRes = $this->withHeaders(['Authorization' => 'Bearer ' . $empA->api_token])
+            ->postJson("/api/tasks/{$task->id}/reply", [
+                'message' => 'Started work on this task',
+                'status' => 'in_progress',
+            ]);
+        $replyRes->assertStatus(200)->assertJsonPath('ok', true);
+        $this->assertEquals('in_progress', $task->fresh()->status);
     }
 }

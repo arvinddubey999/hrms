@@ -38,10 +38,10 @@ class AttendanceService
         $type = strtolower($type) === 'out' ? 'out' : 'in';
 
         // Geofence / Location Mode Check:
-        // Rule: If employee has "anywhere" tour mode active for the work date, geofence restriction is skipped!
-        // Once the tour dates expire (or outside tour dates), normal office geofence validation strictly applies!
+        // If employee has valid active "anywhere" tour dates, skip geofence restriction;
+        // otherwise strictly enforce assigned company/office geofence radius.
         $isAnywhereActive = $user->isAnywherePunchValid(Carbon::parse($workDate));
-        $requiresGeofence = ($user->punch_from === 'geofence') || ($user->punch_from === 'anywhere' && !$isAnywhereActive);
+        $requiresGeofence = !$isAnywhereActive;
 
         if ($requiresGeofence && ! $skipGeofence && $source === 'mobile') {
             if (! GeoService::insideOffice($lat, $lng, $setting, $user)) {
@@ -619,13 +619,16 @@ class AttendanceService
     {
         $setting ??= Setting::current();
         if ($lat && $lng && !($lat == 0.0 && $lng == 0.0)) {
-            // 1. Check if coordinates fall inside any named active company geofence
+            // 1. Check if coordinates fall inside an active company geofence applicable to this user
             try {
                 $geofences = \App\Models\CompanyGeofence::where('status', 'active')->get();
                 foreach ($geofences as $fence) {
+                    if ($user && !$fence->appliesToUser($user)) {
+                        continue;
+                    }
                     if ($fence->latitude && $fence->longitude) {
                         $dist = GeoService::distanceMeters($lat, $lng, (float)$fence->latitude, (float)$fence->longitude);
-                        $fenceRadius = max((int)($fence->radius ?: 100), 50);
+                        $fenceRadius = max((float)($fence->radius ?: 100), 5.0);
                         if ($dist <= $fenceRadius) {
                             return $fence->name;
                         }

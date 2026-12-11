@@ -346,93 +346,102 @@ class GeoService
             $queriesToTry[] = $ciaVariant;
         }
 
-        // 2. ArcGIS World Geocoder (rich POI/apartment/market/society coverage in India without requiring an API key)
-        foreach ($queriesToTry as $tryQ) {
+        // 2. ArcGIS World Geocoder single-request candidate search (fast, avoids 6-12 serial round-trips)
+        foreach ($queriesToTry as $tryIdx => $tryQ) {
+            if ($tryIdx > 0 && count($results) >= 2) {
+                break;
+            }
             try {
-                $sUrl = 'https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/suggest?text=' . urlencode($tryQ) . '&location=72.8311,21.1702&countryCode=IND&maxSuggestions=6&f=json';
-                $sJson = self::fetchJson($sUrl);
-                $suggestions = $sJson['suggestions'] ?? [];
-                foreach (array_slice($suggestions, 0, 5) as $sug) {
-                    if (empty($sug['magicKey']) || !empty($sug['isCollection'])) {
+                $fUrl = 'https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=' . urlencode($tryQ) . '&location=72.8311,21.1702&countryCode=IND&maxLocations=8&outFields=PlaceName,Place_addr,Type&f=json';
+                $fJson = self::fetchJson($fUrl, 3);
+                foreach ($fJson['candidates'] ?? [] as $cand) {
+                    if (!isset($cand['location']['y'], $cand['location']['x'])) {
                         continue;
                     }
-                    $fUrl = 'https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?magicKey=' . urlencode($sug['magicKey']) . '&maxLocations=1&f=json';
-                    $fJson = self::fetchJson($fUrl);
-                    $cand = $fJson['candidates'][0] ?? null;
-                    if ($cand && isset($cand['location']['y'], $cand['location']['x'])) {
-                        $fullAddr = $sug['text'] ?? $cand['address'] ?? $tryQ;
-                        $title = trim(Str::before($fullAddr, ',')) ?: $tryQ;
+                    $attrs = $cand['attributes'] ?? [];
+                    $fullAddr = trim((string) ($attrs['Place_addr'] ?? $cand['address'] ?? $tryQ));
+                    $title = trim((string) ($attrs['PlaceName'] ?? '')) ?: (trim(Str::before($cand['address'] ?? $fullAddr, ',')) ?: $tryQ);
+                    $label = $fullAddr ?: ($cand['address'] ?? $title);
+                    $results[] = [
+                        'lat' => number_format((float)$cand['location']['y'], 6, '.', ''),
+                        'lon' => number_format((float)$cand['location']['x'], 6, '.', ''),
+                        'title' => $title,
+                        'label' => $label,
+                        'source' => 'arcgis',
+                        'isSuratVerified' => stripos($label, 'surat') !== false,
+                        'baseScore' => 1100,
+                    ];
+                }
+            } catch (\Throwable $e) {}
+        }
+
+        // 3. Photon Komoot fallback only if fewer than 3 matches found
+        if (count($results) < 3) {
+            foreach ($queriesToTry as $tryIdx => $tryQ) {
+                if (count($results) >= 3) {
+                    break;
+                }
+                if ($tryIdx > 0 && !empty($results)) {
+                    break;
+                }
+                try {
+                    $pUrl = 'https://photon.komoot.io/api/?q=' . urlencode($tryQ) . '&lat=21.1702&lon=72.8311&limit=6';
+                    $pJson = self::fetchJson($pUrl, 3);
+                    foreach ($pJson['features'] ?? [] as $f) {
+                        $p = $f['properties'] ?? [];
+                        $coords = $f['geometry']['coordinates'] ?? [];
+                        if (count($coords) < 2) {
+                            continue;
+                        }
+                        if (!empty($p['countrycode']) && strtoupper($p['countrycode']) !== 'IN') {
+                            continue;
+                        }
+                        $parts = array_values(array_unique(array_filter([
+                            $p['name'] ?? null,
+                            $p['street'] ?? null,
+                            $p['district'] ?? null,
+                            $p['city'] ?? null,
+                            $p['state'] ?? null,
+                            $p['postcode'] ?? null,
+                            'India',
+                        ])));
+                        $fullLabel = implode(', ', $parts);
                         $results[] = [
-                            'lat' => number_format((float)$cand['location']['y'], 6, '.', ''),
-                            'lon' => number_format((float)$cand['location']['x'], 6, '.', ''),
-                            'title' => $title,
-                            'label' => $fullAddr,
-                            'source' => 'arcgis',
-                            'isSuratVerified' => stripos($fullAddr, 'surat') !== false,
-                            'baseScore' => 1100,
+                            'lat' => number_format((float)$coords[1], 6, '.', ''),
+                            'lon' => number_format((float)$coords[0], 6, '.', ''),
+                            'title' => $p['name'] ?? $p['street'] ?? $tryQ,
+                            'label' => $fullLabel,
+                            'source' => 'photon',
+                            'isSuratVerified' => stripos($fullLabel, 'surat') !== false,
+                            'baseScore' => 950,
+                        ];
+                    }
+                } catch (\Throwable $e) {}
+            }
+        }
+
+        // 4. OpenStreetMap Nominatim fallback only if fewer than 3 matches found
+        if (count($results) < 3) {
+            try {
+                $nUrl = 'https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&viewbox=72.65,21.05,73.05,21.35&bounded=0&q=' . urlencode($q) . '&limit=6&addressdetails=1';
+                $nJson = self::fetchJson($nUrl, 3);
+                if (is_array($nJson)) {
+                    foreach ($nJson as $r) {
+                        $disp = $r['display_name'] ?? '';
+                        if (!$disp) continue;
+                        $results[] = [
+                            'lat' => number_format((float)$r['lat'], 6, '.', ''),
+                            'lon' => number_format((float)$r['lon'], 6, '.', ''),
+                            'title' => trim(Str::before($disp, ',')) ?: $disp,
+                            'label' => $disp,
+                            'source' => 'nominatim',
+                            'isSuratVerified' => stripos($disp, 'surat') !== false,
+                            'baseScore' => 850,
                         ];
                     }
                 }
             } catch (\Throwable $e) {}
         }
-
-        // 3. Photon Komoot (OpenStreetMap POIs biased toward Surat, without corrupting non-Surat queries)
-        foreach ($queriesToTry as $tryQ) {
-            try {
-                $pUrl = 'https://photon.komoot.io/api/?q=' . urlencode($tryQ) . '&lat=21.1702&lon=72.8311&limit=6';
-                $pJson = self::fetchJson($pUrl);
-                foreach ($pJson['features'] ?? [] as $f) {
-                    $p = $f['properties'] ?? [];
-                    $coords = $f['geometry']['coordinates'] ?? [];
-                    if (count($coords) < 2) {
-                        continue;
-                    }
-                    if (!empty($p['countrycode']) && strtoupper($p['countrycode']) !== 'IN') {
-                        continue;
-                    }
-                    $parts = array_values(array_unique(array_filter([
-                        $p['name'] ?? null,
-                        $p['street'] ?? null,
-                        $p['district'] ?? null,
-                        $p['city'] ?? null,
-                        $p['state'] ?? null,
-                        $p['postcode'] ?? null,
-                        'India',
-                    ])));
-                    $fullLabel = implode(', ', $parts);
-                    $results[] = [
-                        'lat' => number_format((float)$coords[1], 6, '.', ''),
-                        'lon' => number_format((float)$coords[0], 6, '.', ''),
-                        'title' => $p['name'] ?? $p['street'] ?? $tryQ,
-                        'label' => $fullLabel,
-                        'source' => 'photon',
-                        'isSuratVerified' => stripos($fullLabel, 'surat') !== false,
-                        'baseScore' => 950,
-                    ];
-                }
-            } catch (\Throwable $e) {}
-        }
-
-        // 4. OpenStreetMap Nominatim (India)
-        try {
-            $nUrl = 'https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&viewbox=72.65,21.05,73.05,21.35&bounded=0&q=' . urlencode($q) . '&limit=6&addressdetails=1';
-            $nJson = self::fetchJson($nUrl);
-            if (is_array($nJson)) {
-                foreach ($nJson as $r) {
-                    $disp = $r['display_name'] ?? '';
-                    if (!$disp) continue;
-                    $results[] = [
-                        'lat' => number_format((float)$r['lat'], 6, '.', ''),
-                        'lon' => number_format((float)$r['lon'], 6, '.', ''),
-                        'title' => trim(Str::before($disp, ',')) ?: $disp,
-                        'label' => $disp,
-                        'source' => 'nominatim',
-                        'isSuratVerified' => stripos($disp, 'surat') !== false,
-                        'baseScore' => 850,
-                    ];
-                }
-            }
-        } catch (\Throwable $e) {}
 
         if (!empty($results)) {
             try {
@@ -571,13 +580,14 @@ class GeoService
         return null;
     }
 
-    protected static function fetchJson(string $url): ?array
+    protected static function fetchJson(string $url, int $timeout = 4): ?array
     {
         if (function_exists('curl_init')) {
             $ch = curl_init();
             curl_setopt($ch, CURLOPT_URL, $url);
             curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($ch, CURLOPT_TIMEOUT, 4);
+            curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);
+            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
             curl_setopt($ch, CURLOPT_USERAGENT, 'TulsiHRMS/1.0 (admin@tulsifabindia.com)');
             curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
             $raw = curl_exec($ch);

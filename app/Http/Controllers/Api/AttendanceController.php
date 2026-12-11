@@ -80,8 +80,17 @@ class AttendanceController extends Controller
 
             $target = $recog['user'];
             $source = 'manager';
-            $skip = true;
+            $skip = false;
             $alreadyFaceVerified = true;
+
+            // Enforce geofence strictly if recognized employee is set to Geofence (Company Office)
+            if (!$target->isAnywherePunchValid() && !GeoService::insideOffice((float) $data['lat'], (float) $data['lng'], null, $target)) {
+                return response()->json([
+                    'success' => false,
+                    'outside_geofence' => true,
+                    'message' => "{$target->displayName()} is outside the allowed company office location. Attendance can be marked only at workplace.",
+                ], 422);
+            }
         } elseif (!empty($data['employee_id']) && (int) $data['employee_id'] !== $actor->id) {
             // Authorized staff manually selected employee
             if (!$canMarkOthers) {
@@ -199,7 +208,8 @@ class AttendanceController extends Controller
 
     public function today(Request $request)
     {
-        $userId = $request->user()->id;
+        $user = $request->user();
+        $userId = $user->id;
         $todayStr = now('Asia/Kolkata')->toDateString();
 
         $punches = AttendancePunch::query()
@@ -209,11 +219,80 @@ class AttendanceController extends Controller
             ->get();
 
         $last = $punches->last();
+        $lat = $request->filled('lat') ? (float) $request->query('lat') : null;
+        $lng = $request->filled('lng') ? (float) $request->query('lng') : null;
 
         return response()->json([
             'punches' => $punches->map(fn ($p) => $this->serialize($p)),
             'next_action' => ($last && strtolower($last->type) === 'in') ? 'out' : 'in',
+            'geofence' => $this->buildGeofenceStatus($user, $lat, $lng),
         ]);
+    }
+
+    public function geofenceStatus(Request $request)
+    {
+        $user = $request->user();
+        $lat = $request->filled('lat') ? (float) $request->query('lat') : null;
+        $lng = $request->filled('lng') ? (float) $request->query('lng') : null;
+
+        return response()->json($this->buildGeofenceStatus($user, $lat, $lng));
+    }
+
+    private function buildGeofenceStatus(User $user, ?float $lat = null, ?float $lng = null): array
+    {
+        $requiresGeofence = !$user->isAnywherePunchValid();
+
+        $setting = \App\Models\Setting::current();
+        $geofences = \App\Models\CompanyGeofence::where('status', 'active')->get();
+        $applicableFences = $geofences->filter(fn ($fence) => $fence->appliesToUser($user))->values();
+
+        $fenceAddress = null;
+        $fenceRadius = null;
+        if ($applicableFences->isNotEmpty()) {
+            $first = $applicableFences->first();
+            $fenceAddress = $first->address ?: $first->name;
+            $fenceRadius = (int) ($first->radius ?: 100);
+        } elseif ($setting && $setting->office_lat && $setting->office_lng) {
+            $fenceAddress = $setting->company_address ?: $setting->company_name;
+            $fenceRadius = (int) ($setting->geofence_radius_m ?: 100);
+        }
+
+        $hasConfiguredGeofence = $applicableFences->isNotEmpty()
+            || ($setting && $setting->office_lat && $setting->office_lng)
+            || $geofences->isNotEmpty();
+
+        if (!$requiresGeofence || !$hasConfiguredGeofence) {
+            return [
+                'geofence_required' => false,
+                'inside' => true,
+                'location_missing' => false,
+                'message' => null,
+                'geofence_address' => $fenceAddress ?: '',
+                'radius' => $fenceRadius,
+            ];
+        }
+
+        if ($lat === null || $lng === null || ($lat == 0.0 && $lng == 0.0)) {
+            return [
+                'geofence_required' => true,
+                'inside' => false,
+                'location_missing' => true,
+                'message' => 'You are not within the allowed location radius',
+                'geofence_address' => $fenceAddress ?: '',
+                'radius' => $fenceRadius,
+            ];
+        }
+
+        $inside = GeoService::insideOffice($lat, $lng, $setting, $user);
+
+        return [
+            'geofence_required' => true,
+            'inside' => $inside,
+            'location_missing' => false,
+            'message' => $inside ? null : 'You are not within the allowed location radius',
+            'geofence_address' => $fenceAddress ?: '',
+            'radius' => $fenceRadius,
+        ];
     }
 
     public function statistics(Request $request)
@@ -422,6 +501,26 @@ class AttendanceController extends Controller
         $month = (int) $request->get('month', now('Asia/Kolkata')->month);
         $summary = $attendance->monthSummary($targetUser, $year, $month);
 
+        // Recent months for Previous Reports: Current month first + any of previous 3 months with attendance records
+        $nowIst = now('Asia/Kolkata');
+        $recentMonths = [];
+        for ($offset = 0; $offset <= 3; $offset++) {
+            $mDate = $nowIst->copy()->startOfMonth()->subMonths($offset);
+            $hasPunches = AttendancePunch::query()
+                ->where('user_id', $targetUser->id)
+                ->whereYear('work_date', $mDate->year)
+                ->whereMonth('work_date', $mDate->month)
+                ->exists();
+            if ($offset === 0 || $hasPunches) {
+                $recentMonths[] = [
+                    'month' => (int) $mDate->month,
+                    'year' => (int) $mDate->year,
+                    'month_name' => $mDate->format('F'),
+                    'has_report' => $hasPunches,
+                ];
+            }
+        }
+
         return response()->json([
             'employee' => [
                 'id' => $targetUser->id,
@@ -431,6 +530,7 @@ class AttendanceController extends Controller
                 'designation' => $targetUser->designation ?: 'Staff Member',
                 'photo' => $targetUser->photo ? url('storage/'.$targetUser->photo) : '',
             ],
+            'recent_months' => $recentMonths,
             'payable_days' => $summary['payable'],
             'present' => $summary['present'],
             'absent' => $summary['absent'],

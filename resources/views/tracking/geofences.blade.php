@@ -835,16 +835,38 @@
     }
 
     let suggestTimeout = null;
+    let suggestAbortController = null;
+    const locationSearchCache = new Map();
+
     function searchLocationQuery(query) {
         clearTimeout(suggestTimeout);
         const list = document.getElementById('locationSuggestList');
-        if (!query || query.trim().length < 2) {
+        const trimmed = (query || '').trim();
+        const isCoordOrUrl = trimmed.includes('@') || /^\s*[-+]?\d+(?:\.\d+)?\s*,\s*[-+]?\d+(?:\.\d+)?\s*$/.test(trimmed);
+
+        if (!trimmed || (!isCoordOrUrl && trimmed.length < 3)) {
+            if (suggestAbortController) {
+                suggestAbortController.abort();
+                suggestAbortController = null;
+            }
             if (list) list.style.display = 'none';
             return;
         }
 
+        const cacheKey = trimmed.toLowerCase();
+        if (locationSearchCache.has(cacheKey)) {
+            renderLocationSuggestions(trimmed, locationSearchCache.get(cacheKey));
+            return;
+        }
+
         suggestTimeout = setTimeout(async () => {
-            const rawQ = query.trim();
+            const rawQ = trimmed;
+            if (suggestAbortController) {
+                suggestAbortController.abort();
+            }
+            suggestAbortController = new AbortController();
+            const currentSignal = suggestAbortController.signal;
+
             list.innerHTML = '<div style="padding:10px 14px;font-size:12px;color:#64748b"><i class="fa-solid fa-spinner fa-spin" style="color:#2563eb;margin-right:6px"></i> Searching Google Maps locations...</div>';
             list.style.display = 'block';
 
@@ -865,10 +887,13 @@
                 });
             }
 
-            // 1. Backend Google Places API (New) + fallback geocoders
+            // 1. Backend Google Places API (New) + fast fallback geocoders
             try {
                 const apiUrl = `{{ route('tracking.locations.search') }}?q=${encodeURIComponent(rawQ)}`;
-                const apiRes = await fetch(apiUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+                const apiRes = await fetch(apiUrl, {
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                    signal: currentSignal
+                });
                 if (apiRes.ok) {
                     const apiJson = await apiRes.json();
                     if (Array.isArray(apiJson.results)) {
@@ -884,7 +909,9 @@
                         });
                     }
                 }
-            } catch (e) {}
+            } catch (e) {
+                if (e && e.name === 'AbortError') return;
+            }
 
             // Deduplicate based on coordinates + title while preserving order
             items.sort((a, b) => (b.priorityScore || 0) - (a.priorityScore || 0));
@@ -898,44 +925,53 @@
                 }
             });
 
-            list.innerHTML = '';
             if (uniqueItems.length > 0) {
-                uniqueItems.slice(0, 10).forEach(it => {
-                    const item = document.createElement('div');
-                    item.style.padding = '9px 12px';
-                    item.style.fontSize = '12px';
-                    item.style.cursor = 'pointer';
-                    item.style.borderBottom = '1px solid #f1f5f9';
-                    item.style.lineHeight = '1.35';
-
-                    item.innerHTML = `<div style="display:flex;align-items:flex-start;gap:8px">
-                        <i class="fa-solid fa-location-dot" style="color:#ef4444;font-size:13px;margin-top:2px;flex-shrink:0"></i>
-                        <div style="flex:1;min-width:0">
-                            <div style="font-weight:700;color:#0f172a;word-break:break-word">${escapeHtml(it.title)}</div>
-                            <div style="font-size:11px;color:#64748b;margin-top:2px;word-break:break-word">${escapeHtml(it.label)}</div>
-                        </div>
-                    </div>`;
-                    item.onmouseover = function() { this.style.background = '#f8fafc'; };
-                    item.onmouseout = function() { this.style.background = '#fff'; };
-                    item.onclick = function () {
-                        document.getElementById('fieldLatitude').value = it.lat;
-                        document.getElementById('fieldLongitude').value = it.lon;
-                        document.getElementById('dispLat').textContent = it.lat;
-                        document.getElementById('dispLng').textContent = it.lon;
-                        document.getElementById('fieldAddress').value = it.label && !it.label.startsWith(it.title) ? (it.title + ' — ' + it.label) : (it.label || it.title);
-                        if (typeof overviewMap !== 'undefined' && overviewMap) {
-                            overviewMap.setView([parseFloat(it.lat), parseFloat(it.lon)], 16);
-                        }
-                        list.style.display = 'none';
-                    };
-                    list.appendChild(item);
-                });
-                list.style.display = 'block';
-            } else {
-                list.innerHTML = '<div style="padding:10px 14px;font-size:12px;color:#94a3b8;text-align:center">No location found for "' + escapeHtml(query) + '". Try typing the full Google Maps place name or paste a Google Maps URL.</div>';
-                list.style.display = 'block';
+                locationSearchCache.set(cacheKey, uniqueItems);
             }
-        }, 280);
+            renderLocationSuggestions(rawQ, uniqueItems);
+        }, isCoordOrUrl ? 120 : 550);
+    }
+
+    function renderLocationSuggestions(query, uniqueItems) {
+        const list = document.getElementById('locationSuggestList');
+        if (!list) return;
+        list.innerHTML = '';
+        if (uniqueItems.length > 0) {
+            uniqueItems.slice(0, 10).forEach(it => {
+                const item = document.createElement('div');
+                item.style.padding = '9px 12px';
+                item.style.fontSize = '12px';
+                item.style.cursor = 'pointer';
+                item.style.borderBottom = '1px solid #f1f5f9';
+                item.style.lineHeight = '1.35';
+
+                item.innerHTML = `<div style="display:flex;align-items:flex-start;gap:8px">
+                    <i class="fa-solid fa-location-dot" style="color:#ef4444;font-size:13px;margin-top:2px;flex-shrink:0"></i>
+                    <div style="flex:1;min-width:0">
+                        <div style="font-weight:700;color:#0f172a;word-break:break-word">${escapeHtml(it.title)}</div>
+                        <div style="font-size:11px;color:#64748b;margin-top:2px;word-break:break-word">${escapeHtml(it.label)}</div>
+                    </div>
+                </div>`;
+                item.onmouseover = function() { this.style.background = '#f8fafc'; };
+                item.onmouseout = function() { this.style.background = '#fff'; };
+                item.onclick = function () {
+                    document.getElementById('fieldLatitude').value = it.lat;
+                    document.getElementById('fieldLongitude').value = it.lon;
+                    document.getElementById('dispLat').textContent = it.lat;
+                    document.getElementById('dispLng').textContent = it.lon;
+                    document.getElementById('fieldAddress').value = it.label && !it.label.startsWith(it.title) ? (it.title + ' — ' + it.label) : (it.label || it.title);
+                    if (typeof overviewMap !== 'undefined' && overviewMap) {
+                        overviewMap.setView([parseFloat(it.lat), parseFloat(it.lon)], 16);
+                    }
+                    list.style.display = 'none';
+                };
+                list.appendChild(item);
+            });
+            list.style.display = 'block';
+        } else {
+            list.innerHTML = '<div style="padding:10px 14px;font-size:12px;color:#94a3b8;text-align:center">No location found for "' + escapeHtml(query) + '". Try typing the full Google Maps place name or paste a Google Maps URL.</div>';
+            list.style.display = 'block';
+        }
     }
 
     function escapeHtml(text) {

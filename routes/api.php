@@ -42,6 +42,7 @@ Route::middleware('api.token')->group(function () {
         Route::post('/attendance/recognize', [AttendanceController::class, 'recognizeAndPunch']);
     });
     Route::get('/attendance/today', [AttendanceController::class, 'today']);
+    Route::get('/attendance/geofence-status', [AttendanceController::class, 'geofenceStatus']);
     Route::get('/attendance/history', [AttendanceController::class, 'history']);
     Route::get('/attendance/statistics', [AttendanceController::class, 'statistics']);
     Route::get('/attendance/monthly-report', [AttendanceController::class, 'monthlyReport']);

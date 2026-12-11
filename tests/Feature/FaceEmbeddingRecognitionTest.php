@@ -308,4 +308,88 @@ class FaceEmbeddingRecognitionTest extends TestCase
         $replyRes->assertStatus(200)->assertJsonPath('ok', true);
         $this->assertEquals('in_progress', $task->fresh()->status);
     }
+
+    public function test_geofence_status_endpoint_and_auto_detect_geofence_enforcement(): void
+    {
+        $company = Company::create(['name' => 'Geo Co']);
+        $manager = $this->makeUser(['role' => 'admin', 'company_id' => $company->id]);
+        $empGeo = $this->makeUser([
+            'first_name' => 'Office',
+            'last_name' => 'Worker',
+            'name' => 'Office Worker',
+            'company_id' => $company->id,
+            'punch_from' => 'geofence',
+        ]);
+
+        $vec = $this->makeBasisVector(15);
+        FaceService::storeEmbedding($empGeo, $vec, 'mobilefacenet_192_v1');
+
+        CompanyGeofence::create([
+            'company_id' => $company->id,
+            'assigned_companies' => [$company->id],
+            'name' => 'HQ Office',
+            'address' => 'Surat HQ',
+            'latitude' => 21.170000,
+            'longitude' => 72.830000,
+            'radius' => 100,
+            'status' => 'active',
+        ]);
+
+        // 1. /api/attendance/geofence-status outside radius returns inside=false + exact message
+        $outGeo = $this->withHeaders(['Authorization' => 'Bearer ' . $empGeo->api_token])
+            ->getJson('/api/attendance/geofence-status?lat=21.190000&lng=72.850000');
+        $outGeo->assertStatus(200)
+            ->assertJsonPath('geofence_required', true)
+            ->assertJsonPath('inside', false)
+            ->assertJsonPath('message', 'You are not within the allowed location radius');
+
+        // 2. /api/attendance/geofence-status inside radius returns inside=true
+        $inGeo = $this->withHeaders(['Authorization' => 'Bearer ' . $empGeo->api_token])
+            ->getJson('/api/attendance/geofence-status?lat=21.170100&lng=72.830000');
+        $inGeo->assertStatus(200)
+            ->assertJsonPath('geofence_required', true)
+            ->assertJsonPath('inside', true);
+
+        // 3. AI Auto-Detect Staff outside geofence must fail validation BEFORE marking IN/OUT
+        $autoOut = $this->withHeaders(['Authorization' => 'Bearer ' . $manager->api_token])
+            ->postJson('/api/attendance/recognize-and-punch', [
+                'lat' => 21.190000,
+                'lng' => 72.850000,
+                'face_embedding' => $vec,
+                'face_model_version' => 'mobilefacenet_192_v1',
+                'liveness_frames' => 3,
+                'liveness_verified' => true,
+            ]);
+        $autoOut->assertStatus(422)->assertJsonPath('outside_geofence', true);
+        $this->assertDatabaseCount('attendance_punches', 0);
+
+        // 4. AI Auto-Detect Staff inside geofence succeeds cleanly
+        $autoIn = $this->withHeaders(['Authorization' => 'Bearer ' . $manager->api_token])
+            ->postJson('/api/attendance/recognize-and-punch', [
+                'lat' => 21.170100,
+                'lng' => 72.830000,
+                'face_embedding' => $vec,
+                'face_model_version' => 'mobilefacenet_192_v1',
+                'liveness_frames' => 3,
+                'liveness_verified' => true,
+            ]);
+        $autoIn->assertStatus(200)->assertJsonPath('success', true);
+        $this->assertDatabaseCount('attendance_punches', 1);
+    }
+
+    public function test_history_returns_recent_months_starting_with_current_month(): void
+    {
+        $emp = $this->makeUser(['first_name' => 'Month', 'last_name' => 'Staff', 'name' => 'Month Staff']);
+        $res = $this->withHeaders(['Authorization' => 'Bearer ' . $emp->api_token])
+            ->getJson('/api/attendance/history');
+
+        $res->assertStatus(200);
+        $recent = $res->json('recent_months');
+        $this->assertIsArray($recent);
+        $this->assertNotEmpty($recent);
+
+        $nowIst = now('Asia/Kolkata');
+        $this->assertEquals($nowIst->month, $recent[0]['month']);
+        $this->assertEquals($nowIst->year, $recent[0]['year']);
+    }
 }

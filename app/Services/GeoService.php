@@ -21,6 +21,34 @@ class GeoService
         return 2 * $earth * atan2(sqrt($a), sqrt(1 - $a));
     }
 
+    public static function applicableGeofencesForUser(?User $user, $geofences = null)
+    {
+        $geofences = $geofences ?? CompanyGeofence::where('status', 'active')->get();
+        if (!$user) {
+            return $geofences;
+        }
+
+        if ($user->isSuperAdmin() || $user->isAdmin()) {
+            return $geofences->filter(fn ($fence) => $fence->appliesToUser($user))->values();
+        }
+
+        // If any active geofence explicitly lists this employee in assigned_employees,
+        // restrict exclusively to those explicit geofences so broad company defaults do not override.
+        $explicitEmployeeFences = $geofences->filter(function ($fence) use ($user) {
+            if (empty($fence->assigned_employees)) {
+                return false;
+            }
+            $empIds = array_map('strval', $fence->assigned_employees);
+            return in_array((string) $user->id, $empIds, true);
+        })->values();
+
+        if ($explicitEmployeeFences->isNotEmpty()) {
+            return $explicitEmployeeFences;
+        }
+
+        return $geofences->filter(fn ($fence) => $fence->appliesToUser($user))->values();
+    }
+
     public static function insideOffice(?float $lat, ?float $lng, ?Setting $setting = null, ?User $user = null): bool
     {
         if ($lat === null || $lng === null) {
@@ -32,9 +60,9 @@ class GeoService
             return true;
         }
 
-        // 1. Check active company multi-geofences strictly within configured Geofence Radius (meters)
+        // 2. Check active company multi-geofences strictly within configured Geofence Radius (meters)
         $geofences = CompanyGeofence::where('status', 'active')->get();
-        $applicableFences = $geofences->filter(fn ($fence) => !$user || $fence->appliesToUser($user));
+        $applicableFences = self::applicableGeofencesForUser($user, $geofences);
 
         if ($applicableFences->isNotEmpty()) {
             foreach ($applicableFences as $fence) {
@@ -44,19 +72,29 @@ class GeoService
                     return true;
                 }
             }
-            // User has assigned company/employee geofences and is outside all of them
+        }
+
+        // 3. Global Web Settings office location applies when:
+        //    - No active company/branch geofences apply to the user, OR
+        //    - User is Admin / Super Admin (who can punch at Web Settings Office OR their company geofences)
+        $setting ??= Setting::current();
+        $isAdminUser = $user && ($user->isAdmin() || $user->isSuperAdmin());
+        if (($applicableFences->isEmpty() || $isAdminUser) && $setting && $setting->office_lat && $setting->office_lng) {
+            $meters = self::distanceMeters($lat, $lng, (float) $setting->office_lat, (float) $setting->office_lng);
+            $allowedRadius = max((float) ($setting->geofence_radius_m ?: 100), 5.0);
+            if ($meters <= $allowedRadius) {
+                return true;
+            }
+            if (!$isAdminUser) {
+                return false;
+            }
+        }
+
+        if ($applicableFences->isNotEmpty()) {
             return false;
         }
 
-        // 2. Fallback to global setting geofence only when no company-specific geofence applies to the user
-        $setting ??= Setting::current();
-        if ($setting && $setting->office_lat && $setting->office_lng) {
-            $meters = self::distanceMeters($lat, $lng, (float) $setting->office_lat, (float) $setting->office_lng);
-            $allowedRadius = max((float) ($setting->geofence_radius_m ?: 100), 5.0);
-            return $meters <= $allowedRadius;
-        }
-
-        // If other geofences exist in system and none applied, reject only if setting also exists; otherwise allow
+        // If other geofences exist in system and none applied, reject; otherwise allow when unconfigured
         if ($geofences->isNotEmpty()) {
             return false;
         }

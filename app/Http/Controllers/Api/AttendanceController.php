@@ -244,7 +244,7 @@ class AttendanceController extends Controller
 
         $setting = \App\Models\Setting::current();
         $geofences = \App\Models\CompanyGeofence::where('status', 'active')->get();
-        $applicableFences = $geofences->filter(fn ($fence) => $fence->appliesToUser($user))->values();
+        $applicableFences = GeoService::applicableGeofencesForUser($user, $geofences);
 
         $fenceAddress = null;
         $fenceRadius = null;
@@ -636,8 +636,12 @@ class AttendanceController extends Controller
         $actor = $request->user();
         $targetUser = User::findOrFail($data['user_id']);
 
-        if (!$actor->isAdmin() && !$actor->isManager() && $actor->id !== $targetUser->id) {
-            return response()->json(['message' => 'Unauthorized to edit attendance'], 403);
+        $canAdd = $actor->isSuperAdmin()
+            || $actor->isAdmin()
+            || $actor->hasPermission('attendance.mark')
+            || $actor->hasPermission('attendance.bulk');
+        if (!$canAdd) {
+            return response()->json(['message' => 'Unauthorized to manually add attendance'], 403);
         }
 
         $type = strtolower($data['status']);
@@ -664,7 +668,7 @@ class AttendanceController extends Controller
     public function updatePunch(Request $request, AttendancePunch $punch)
     {
         $actor = $request->user();
-        $canEdit = $actor->isAdmin() || $actor->isManager() || $actor->hasPermission('attendance.edit');
+        $canEdit = $actor->isSuperAdmin() || $actor->isAdmin() || $actor->hasPermission('attendance.edit');
         if (!$canEdit) {
             return response()->json(['message' => 'Unauthorized to update punch'], 403);
         }

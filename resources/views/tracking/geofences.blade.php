@@ -417,6 +417,7 @@
 
                             $compDisplay = !empty($compNames) ? implode(', ', $compNames) : 'All Companies';
                             $deptDisplay = !empty($deptNames) ? implode(', ', $deptNames) : 'All Departments';
+                            $empCountAssigned = (!empty($fence->assigned_employees) && is_array($fence->assigned_employees)) ? count($fence->assigned_employees) : 0;
                         @endphp
                         <tr class="geofence-row" id="row-fence-{{ $fence->id }}" onclick="highlightGeofence({{ $fence->id }}, {{ $fence->latitude }}, {{ $fence->longitude }}, {{ $fence->radius }})">
                             <td style="padding: 12px 14px; font-weight: 600; color: #1e293b; max-width: 380px;">
@@ -433,7 +434,12 @@
                             <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">{{ $fence->radius }}</td>
                             <td style="padding: 12px 14px; color: #475569; font-size: 12.5px;">
                                 <div style="font-weight: 700; color: #1e293b;">{{ $compDisplay }}</div>
-                                <div style="font-size: 11.5px; color: #64748b;">{{ $deptDisplay }}</div>
+                                <div style="font-size: 11.5px; color: #64748b;">
+                                    {{ $deptDisplay }}
+                                    @if($empCountAssigned > 0)
+                                        <span style="display:inline-block;margin-left:4px;background:#eff6ff;color:#1d4ed8;padding:1px 6px;border-radius:4px;font-weight:700">{{ $empCountAssigned }} Staff</span>
+                                    @endif
+                                </div>
                             </td>
                             <td style="padding: 12px 14px;">
                                 <span style="background: {{ $fence->status === 'active' ? '#dcfce7' : '#fee2e2' }}; color: {{ $fence->status === 'active' ? '#15803d' : '#b91c1c' }}; font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 6px;">

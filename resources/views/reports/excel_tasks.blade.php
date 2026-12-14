@@ -16,10 +16,13 @@
 <body>
     <table>
         <tr>
-            <td colspan="11" class="company-header">{{ $companyName }}</td>
+            <td colspan="11" class="company-header">{{ strtoupper($companyName) }}</td>
         </tr>
         <tr>
-            <td colspan="11" class="sub-header">Task Management Report ({{ $from->format('d M Y') }} - {{ $to->format('d M Y') }})</td>
+            <td colspan="11" class="sub-header" style="font-weight:bold;font-style:normal;color:#111827">TASK MANAGEMENT REPORT</td>
+        </tr>
+        <tr>
+            <td colspan="11" class="sub-header">Period: From {{ $from->format('d M Y') }} To {{ $to->format('d M Y') }}</td>
         </tr>
         <tr><td colspan="11"></td></tr>
         <tr class="col-header">

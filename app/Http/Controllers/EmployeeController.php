@@ -678,12 +678,12 @@ class EmployeeController extends Controller
 
         if ($type === 'archived') {
             $query = User::query()->where('status', 'archived');
-            if ($authUser && !$authUser->isAdmin()) {
+            if ($authUser && !$authUser->isSuperAdmin()) {
                 $scopedIds = $authUser->scopedEmployeesQuery()->pluck('id');
                 $query->whereIn('id', $scopedIds);
             }
         } else {
-            if ($authUser && !$authUser->isAdmin()) {
+            if ($authUser && !$authUser->isSuperAdmin()) {
                 $query = $authUser->scopedEmployeesQuery();
             } else {
                 $query = User::query()->where('status', 'active');

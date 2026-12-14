@@ -122,6 +122,44 @@ class ReportController extends Controller
 
         $employees = $query->orderBy('first_name')->get();
 
+        $selectedCompanyObj = null;
+        if ($request->filled('company_id')) {
+            $selectedCompanyObj = Company::find($request->get('company_id'));
+            if ($selectedCompanyObj) {
+                $companyName = $selectedCompanyObj->name;
+            }
+        } elseif ($employees->count() === 1 && $employees->first()?->company) {
+            $selectedCompanyObj = $employees->first()->company;
+            $companyName = $selectedCompanyObj->name;
+        }
+
+        // 0. Location Timeline Report (.xlsx with clickable Google Map pin links)
+        if ($type === 'location_timeline') {
+            if ($employees->isEmpty()) {
+                return back()->with('error', 'Please select at least one employee to generate Location Timeline Report.');
+            }
+            if ($format === 'pdf') {
+                $sections = $employees->map(fn ($emp) => [
+                    'employee' => $emp,
+                    'pings' => TrackingController::fetchResolvedPings($emp, $from, $to),
+                ]);
+
+                return view('reports.location_timeline_pdf', [
+                    'companyName' => $companyName,
+                    'from' => $from,
+                    'to' => $to,
+                    'sections' => $sections,
+                ]);
+            }
+
+            return TrackingController::downloadLocationTimelineXlsx(
+                $employees,
+                $from,
+                $to,
+                $selectedCompanyObj ? $selectedCompanyObj->name : null
+            );
+        }
+
         // 1. Monthly Summary Sheet Zip Download
         if ($type === 'monthly_zip') {
             $files = [];
@@ -318,7 +356,7 @@ class ReportController extends Controller
             $companies = Company::all();
             $shifts = Shift::all();
 
-            return response(view('reports.excel_master', compact('companyName', 'employees', 'departments', 'companies', 'shifts', 'type'))->render(), 200, [
+            return response(view('reports.excel_master', compact('companyName', 'employees', 'departments', 'companies', 'shifts', 'type', 'from', 'to'))->render(), 200, [
                 'Content-Type' => 'application/vnd.ms-excel',
                 'Content-Disposition' => "attachment; filename=\"{$filename}\"",
             ]);

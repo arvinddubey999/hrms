@@ -58,7 +58,7 @@
         <h1>{{ strtoupper($companyName) }}</h1>
         <div class="sub-right">
             <div class="title">Detailed Attendance Report</div>
-            <div class="date">{{ $from->format('F, Y') }}</div>
+            <div class="date">Period: From {{ $from->format('d M Y') }} To {{ $to->format('d M Y') }}</div>
         </div>
     </div>
 

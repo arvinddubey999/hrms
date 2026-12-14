@@ -13,10 +13,13 @@
 <body>
     <table>
         <tr>
-            <td colspan="10" class="company-header">{{ $companyName }}</td>
+            <td colspan="10" class="company-header">{{ strtoupper($companyName) }}</td>
         </tr>
         <tr>
-            <td colspan="10" class="sub-header">HR & Master Data Report (Generated: {{ date('d M Y h:i A') }})</td>
+            <td colspan="10" class="sub-header" style="font-weight:bold;font-style:normal;color:#111827">{{ strtoupper(str_replace('_', ' ', $type ?? 'HR & Master Data')) }} REPORT</td>
+        </tr>
+        <tr>
+            <td colspan="10" class="sub-header">Period: From {{ isset($from) ? $from->format('d M Y') : date('d M Y') }} To {{ isset($to) ? $to->format('d M Y') : date('d M Y') }}</td>
         </tr>
         <tr><td colspan="10"></td></tr>
         <tr class="col-header">

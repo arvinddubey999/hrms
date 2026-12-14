@@ -219,6 +219,8 @@ class AuthController extends Controller
         }
 
         $canMarkOthers = $user->isSuperAdmin() || $user->isManager() || $user->hasPermission('attendance.mark') || $user->hasPermission('attendance.bulk') || $user->hasPermission('employee.edit') || $user->hasPermission('employees.edit');
+        $canAddAttendance = $user->isSuperAdmin() || $user->isAdmin() || $user->hasPermission('attendance.mark') || $user->hasPermission('attendance.bulk');
+        $canEditAttendance = $user->isSuperAdmin() || $user->isAdmin() || $user->hasPermission('attendance.edit');
         $canViewEmployees = $user->isSuperAdmin() || $user->isAdmin() || $user->isManager() || $user->hasPermission('employee.view') || $user->hasPermission('employees.view');
         $canEditEmployees = $user->isSuperAdmin() || $user->isAdmin() || $user->hasPermission('employee.edit') || $user->hasPermission('employees.edit') || $user->hasPermission('employee.manage');
         $canViewTasks = $user->isSuperAdmin() || $user->hasPermission('tasks.view') || $user->hasPermission('tasks.create') || $user->hasPermission('tasks.manage');
@@ -240,6 +242,8 @@ class AuthController extends Controller
             'company_name' => $user->company?->name ?? 'TULSI FABRICS INDIA PVT LTD',
             'shift_name' => $shiftFormatted ?? 'General Staff Shift (09:45 AM - 08:30 PM)',
             'can_mark_others' => $canMarkOthers,
+            'can_add_attendance' => $canAddAttendance,
+            'can_edit_attendance' => $canEditAttendance,
             'can_view_employees' => $canViewEmployees,
             'can_edit_employees' => $canEditEmployees,
             'can_view_tasks' => $canViewTasks,

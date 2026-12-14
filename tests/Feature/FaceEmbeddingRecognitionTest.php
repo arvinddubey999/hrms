@@ -392,4 +392,116 @@ class FaceEmbeddingRecognitionTest extends TestCase
         $this->assertEquals($nowIst->month, $recent[0]['month']);
         $this->assertEquals($nowIst->year, $recent[0]['year']);
     }
+
+    public function test_branch_geofence_employee_exclusivity_admin_office_and_stat_modal_scoping(): void
+    {
+        $compA = Company::create(['name' => 'Tulsi Fabrics India Private Limited']);
+        $compB = Company::create(['name' => 'Other Company']);
+
+        // Create IDs 1 & 2 (Super Admin & user #2)
+        $this->makeUser(['role' => 'super_admin', 'company_id' => $compA->id]);
+        $this->makeUser(['role' => 'super_admin', 'company_id' => $compB->id]);
+
+        // Company-scoped Admin (ID > 2, role = admin, only compA access) with punch_from = geofence
+        $compAdmin = $this->makeUser([
+            'first_name' => 'Comp',
+            'last_name' => 'Admin',
+            'name' => 'Comp Admin',
+            'role' => 'admin',
+            'company_id' => $compA->id,
+            'accessible_company_ids' => [$compA->id],
+            'punch_from' => 'geofence',
+            'permissions' => ['employee.view', 'attendance.view', 'attendance.mark', 'attendance.edit'],
+        ]);
+
+        // Ankit explicitly assigned ONLY to TULSI HOUSE; General staff in compA; Other staff in compB
+        $empAnkit = $this->makeUser([
+            'first_name' => 'Ankit',
+            'last_name' => 'Kumar',
+            'name' => 'Ankit Kumar',
+            'company_id' => $compA->id,
+            'punch_from' => 'geofence',
+        ]);
+        $empGeneral = $this->makeUser([
+            'first_name' => 'General',
+            'last_name' => 'Staff',
+            'name' => 'General Staff',
+            'company_id' => $compA->id,
+            'punch_from' => 'geofence',
+        ]);
+        $empOtherCo = $this->makeUser([
+            'first_name' => 'OutsideCo',
+            'last_name' => 'Staff',
+            'name' => 'OutsideCo Staff',
+            'company_id' => $compB->id,
+            'punch_from' => 'geofence',
+        ]);
+
+        // Broad company-wide Kohinoor Market (150m radius) & specific Tulsi House (10m radius, >500m away)
+        CompanyGeofence::create([
+            'company_id' => $compA->id,
+            'assigned_companies' => [$compA->id],
+            'name' => 'Kohinoor Market',
+            'address' => 'Kohinoor Market',
+            'latitude' => 21.188536,
+            'longitude' => 72.837354,
+            'radius' => 150,
+            'status' => 'active',
+        ]);
+        CompanyGeofence::create([
+            'company_id' => $compA->id,
+            'assigned_companies' => [$compA->id],
+            'assigned_employees' => [(string) $empAnkit->id],
+            'name' => 'TULSI HOUSE',
+            'address' => 'TULSI HOUSE',
+            'latitude' => 21.180000,
+            'longitude' => 72.830000,
+            'radius' => 10,
+            'status' => 'active',
+        ]);
+
+        // Main Web Settings Office Location
+        \App\Models\Setting::current()->update([
+            'company_name' => 'Tulsi Group',
+            'office_lat' => 21.150000,
+            'office_lng' => 72.810000,
+            'geofence_radius_m' => 100,
+        ]);
+
+        // 1. Ankit at Kohinoor Market -> MUST be rejected (he is explicitly assigned to TULSI HOUSE only!)
+        $this->assertFalse(GeoService::insideOffice(21.188536, 72.837354, null, $empAnkit));
+        // 2. Ankit at TULSI HOUSE -> allowed
+        $this->assertTrue(GeoService::insideOffice(21.180000, 72.830000, null, $empAnkit));
+        // 3. General Staff of CompA (not explicitly bound to TULSI HOUSE) can punch at Kohinoor Market
+        $this->assertTrue(GeoService::insideOffice(21.188536, 72.837354, null, $empGeneral));
+
+        // 4. Company Admin (even though not in TULSI HOUSE assigned_employees) can punch at Web Settings Office & CompA geofences
+        $this->assertTrue(GeoService::insideOffice(21.150000, 72.810000, null, $compAdmin));
+        $this->assertTrue(GeoService::insideOffice(21.180000, 72.830000, null, $compAdmin));
+
+        // 5. Stat Modal for Company Admin must ONLY return CompA users, NEVER CompB users
+        $statRes = $this->actingAs($compAdmin)->getJson('/attendances/stat-modal?type=not_marked');
+        $statRes->assertStatus(200);
+        $names = collect($statRes->json('employees'))->pluck('user_name')->all();
+        $this->assertContains('Ankit Kumar', $names);
+        $this->assertNotContains('OutsideCo Staff', $names);
+
+        // 6. Regular employee cannot manually add punches & gets can_add_attendance=false, can_edit_attendance=false
+        $this->withHeaders(['Authorization' => 'Bearer ' . $empAnkit->api_token])
+            ->getJson('/api/me')
+            ->assertStatus(200)
+            ->assertJsonPath('user.can_add_attendance', false)
+            ->assertJsonPath('user.can_edit_attendance', false);
+
+        $this->withHeaders(['Authorization' => 'Bearer ' . $empAnkit->api_token])
+            ->postJson('/api/attendance/manual-store', [
+                'user_id' => $empAnkit->id,
+                'status' => 'in',
+                'work_date' => now('Asia/Kolkata')->toDateString(),
+            ])->assertStatus(403);
+
+        // 7. Login & Payslip no longer contain ADCodeNexus branding
+        $loginRes = $this->get('/login');
+        $loginRes->assertStatus(200)->assertDontSee('ADCodeNexus');
+    }
 }

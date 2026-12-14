@@ -38,14 +38,24 @@
 
     <table>
         <tbody>
-            <!-- Row 1: Company Name & Address From Date To Date -->
+            <!-- Row 1-3: Company Name, Report Name, From..To Period -->
             <tr>
-                <td colspan="13" class="no-border-cell header-title" style="text-align:center;font-size:12pt;font-weight:bold;padding:10px 4px">
-                    {{ strtoupper($companyName) }} &amp; {{ strtoupper($companyAddress) }} FROM {{ $from->format('d-m-Y') }} TO {{ $to->format('d-m-Y') }}
+                <td colspan="13" class="no-border-cell header-title" style="text-align:center;font-size:13pt;font-weight:bold;padding:6px 4px">
+                    {{ strtoupper($companyName) }} ({{ strtoupper($companyAddress) }})
                 </td>
             </tr>
             <tr>
-                <td colspan="13" class="no-border-cell" style="height:12px"></td>
+                <td colspan="13" class="no-border-cell header-title" style="text-align:center;font-size:11.5pt;font-weight:bold;padding:3px 4px">
+                    MONTHLY PAYROLL SUMMARY REGISTER
+                </td>
+            </tr>
+            <tr>
+                <td colspan="13" class="no-border-cell header-title" style="text-align:center;font-size:10.5pt;font-weight:normal;padding:3px 4px">
+                    Period: From {{ $from->format('d M Y') }} To {{ $to->format('d M Y') }}
+                </td>
+            </tr>
+            <tr>
+                <td colspan="13" class="no-border-cell" style="height:10px"></td>
             </tr>
 
             @foreach($departmentsData as $dept)

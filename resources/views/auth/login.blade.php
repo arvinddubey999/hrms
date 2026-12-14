@@ -2,14 +2,14 @@
 <html>
 <head>
     <meta charset="utf-8">
-    <title>ADCodeNexus. Login</title>
+    <title>{{ \App\Models\Setting::current()->company_name ?: 'Tulsi Group' }} - Login</title>
     <link rel="stylesheet" href="{{ asset('css/app.css') }}">
 </head>
 <body>
 <div class="login-wrap">
     <form class="login-card" method="post" action="{{ route('login') }}">
         @csrf
-        <div class="brand" style="color:#111;margin-bottom:8px"><a href="https://adcodenexus.com" target="_blank">ADCodeNexus.<span></span></a></div>
+        <div class="brand" style="color:#111;margin-bottom:8px">{{ \App\Models\Setting::current()->company_name ?: 'Tulsi Group' }}<span></span></div>
         <p class="muted">Admin panel for attendance, payroll and tasks</p>
         @if($errors->any())<div class="flash" style="background:#fee2e2;color:#991b1b">{{ $errors->first() }}</div>@endif
         <label>Employee Code, Phone or Email</label>

@@ -17,10 +17,13 @@
 <body>
     <table>
         <tr>
-            <td colspan="13" class="company-header">{{ $companyName }}</td>
+            <td colspan="13" class="company-header">{{ strtoupper($companyName) }}</td>
         </tr>
         <tr>
-            <td colspan="13" class="sub-header">Attendance Report: {{ $from->format('d/m/Y') }} to {{ $to->format('d/m/Y') }}</td>
+            <td colspan="13" class="sub-header" style="font-weight:bold;font-style:normal;color:#111827">{{ $type === 'overall' ? 'OVERALL ATTENDANCE REPORT' : strtoupper(str_replace('_', ' ', $type)) . ' ATTENDANCE REPORT' }}</td>
+        </tr>
+        <tr>
+            <td colspan="13" class="sub-header">Period: From {{ $from->format('d M Y') }} To {{ $to->format('d M Y') }}</td>
         </tr>
         <tr><td colspan="13"></td></tr>
 

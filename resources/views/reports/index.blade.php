@@ -97,6 +97,15 @@
                 <i class="fa-solid fa-sliders"></i> Generate
             </button>
         </div>
+
+        <div class="report-card" style="border:2px solid #bae6fd;background:#f0f9ff">
+            <div class="report-icon" style="background:#0284c7;color:#fff"><i class="fa-solid fa-route"></i></div>
+            <h3 style="color:#0369a1">Location Timeline Report</h3>
+            <p>Download GPS location timeline Excel (.xlsx) with addresses, timestamps, journey status, points, accuracy, battery &amp; Google Map pin links.</p>
+            <button class="btn" style="background:#0369a1" onclick="openReportModal('location_timeline', 'Location Timeline Report', 'Download Timeline Report')">
+                <i class="fa-solid fa-sliders"></i> Generate
+            </button>
+        </div>
     </div>
 </div>
 
@@ -149,6 +158,15 @@
             <h3 style="color:#166534">Monthly Payroll Summary Register</h3>
             <p>Generate department-wise monthly payroll register with P, A, WO, WOP, H, HOP, Total PR.Days, Salary Rate, Gross Salary &amp; Net Payable.</p>
             <button class="btn" style="background:#166534" onclick="openReportModal('payroll_summary_register', 'Monthly Payroll Summary Register', 'Generate Payroll Register')">
+                <i class="fa-solid fa-sliders"></i> Generate
+            </button>
+        </div>
+
+        <div class="report-card" style="border:2px solid #bae6fd;background:#f0f9ff">
+            <div class="report-icon" style="background:#0284c7;color:#fff"><i class="fa-solid fa-route"></i></div>
+            <h3 style="color:#0369a1">Location Timeline Report</h3>
+            <p>Download GPS location timeline Excel (.xlsx) with addresses, timestamps, journey status, points, accuracy, battery &amp; Google Map pin links.</p>
+            <button class="btn" style="background:#0369a1" onclick="openReportModal('location_timeline', 'Location Timeline Report', 'Download Timeline Report')">
                 <i class="fa-solid fa-sliders"></i> Generate
             </button>
         </div>
@@ -425,7 +443,7 @@
                 <div style="display:flex;align-items:center;gap:12px">
                     <span style="font-size:12.5px;font-weight:700;color:#475569">Export Format:</span>
                     <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;padding:6px 14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;color:#166534;cursor:pointer;margin:0">
-                        <input type="radio" name="format" value="excel" checked> <i class="fa-solid fa-file-excel" style="color:#16a34a"></i> Excel (.xls)
+                        <input type="radio" name="format" value="excel" checked> <i class="fa-solid fa-file-excel" style="color:#16a34a"></i> <span id="excelFormatText">Excel (.xls)</span>
                     </label>
                     <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;padding:6px 14px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;color:#991b1b;cursor:pointer;margin:0">
                         <input type="radio" name="format" value="pdf"> <i class="fa-solid fa-file-pdf" style="color:#dc2626"></i> PDF Document
@@ -564,6 +582,18 @@ function openReportModal(type, title, btnLabel) {
     document.getElementById('reportTypeInput').value = type;
     document.getElementById('reportModalTitle').innerText = title;
     document.getElementById('reportSubmitBtn').innerText = btnLabel || 'Generate Report';
+
+    const excelText = document.getElementById('excelFormatText');
+    const targetRange = (type === 'location_timeline') ? 'single' : 'month';
+    if (excelText) {
+        excelText.innerText = (type === 'location_timeline') ? 'Excel (.xlsx)' : 'Excel (.xls)';
+    }
+    const rangeRadio = document.querySelector(`input[name="range_type"][value="${targetRange}"]`);
+    if (rangeRadio) {
+        rangeRadio.checked = true;
+        switchDateSelection(targetRange);
+    }
+
     syncEmployeesByFilters();
     document.getElementById('reportModal').classList.add('open');
 }

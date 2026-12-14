@@ -3,7 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\LocationPing;
+use App\Models\Setting;
 use App\Models\User;
+use App\Services\GeoService;
+use App\Services\SimpleXlsxWriter;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 
 class TrackingController extends Controller
@@ -38,7 +42,7 @@ class TrackingController extends Controller
 
             foreach ($pings as $p) {
                 if (empty($p->address) || strtolower(trim($p->address)) === 'unknown location') {
-                    $resolved = \App\Services\GeoService::reverseGeocode((float)$p->lat, (float)$p->lng);
+                    $resolved = GeoService::reverseGeocode((float)$p->lat, (float)$p->lng);
                     if ($resolved) {
                         $p->address = $resolved;
                         $p->save();
@@ -56,7 +60,7 @@ class TrackingController extends Controller
     }
 
     /**
-     * Download Timeline Report in formatted Excel (.xls) matching Screenshot 2
+     * Download Timeline Report as genuine Excel (.xlsx) with clickable Google Maps Place links.
      */
     public function exportTimeline(Request $request)
     {
@@ -85,6 +89,8 @@ class TrackingController extends Controller
                 || $authUser->isManager()
                 || $authUser->hasPermission('tracking.view')
                 || $authUser->hasPermission('geofence.tracking')
+                || $authUser->hasPermission('dashboard.reports')
+                || $authUser->hasPermission('dashboard.download')
                 || ((int)$authUser->id === (int)$employee->id);
 
             if (!$hasAccess) {
@@ -92,25 +98,121 @@ class TrackingController extends Controller
             }
         }
 
-        $date = $request->get('date', now()->toDateString());
+        if ($request->filled('from') && $request->filled('to')) {
+            $from = Carbon::parse($request->get('from'))->startOfDay();
+            $to = Carbon::parse($request->get('to'))->endOfDay();
+        } else {
+            $date = $request->get('date', now()->toDateString());
+            $from = Carbon::parse($date)->startOfDay();
+            $to = Carbon::parse($date)->endOfDay();
+        }
 
+        return self::downloadLocationTimelineXlsx(collect([$employee]), $from, $to);
+    }
+
+    /**
+     * Fetch ordered location pings for a staff member within a From-To range and resolve missing addresses.
+     */
+    public static function fetchResolvedPings(User $employee, Carbon $from, Carbon $to)
+    {
         $pings = LocationPing::query()
             ->where('user_id', $employee->id)
-            ->whereDate('pinged_at', $date)
+            ->whereBetween('pinged_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
             ->orderBy('pinged_at', 'asc')
             ->get();
 
-        $companyName = strtoupper($employee->company?->name ?? 'TULSI FABRICS INDIA PRIVATE LIMITED');
-        $empName = $employee->displayName();
-        $formattedDate = \Carbon\Carbon::parse($date)->format('d M Y');
+        $resolvedBudget = 25;
+        foreach ($pings as $p) {
+            if ($resolvedBudget <= 0) {
+                break;
+            }
+            if (empty($p->address) || strtolower(trim($p->address)) === 'unknown location') {
+                $resolvedBudget--;
+                try {
+                    $resolved = GeoService::reverseGeocode((float)$p->lat, (float)$p->lng);
+                    if ($resolved) {
+                        $p->address = $resolved;
+                        $p->save();
+                    }
+                } catch (\Throwable $e) {
+                    // Continue export cleanly even if reverse geocode fails
+                }
+            }
+        }
 
-        $cleanEmpName = preg_replace('/[\\/:*?"<>|]/', '_', $empName);
-        $filename = "Location_Timeline_Report_{$cleanEmpName}_{$formattedDate}.xls";
+        return $pings;
+    }
 
-        $html = view('tracking.export_excel', compact('companyName', 'empName', 'formattedDate', 'pings'))->render();
+    /**
+     * Build downloadable .xlsx response for one or more employees using SimpleXlsxWriter.
+     */
+    public static function downloadLocationTimelineXlsx($employees, Carbon $from, Carbon $to, ?string $overrideCompanyName = null)
+    {
+        $employees = collect($employees);
+        $defaultCompany = Setting::current()->company_name ?: 'TULSI FABRICS INDIA PRIVATE LIMITED';
+        $isMultiDay = $from->toDateString() !== $to->toDateString();
+        $periodLine = 'Period: From ' . $from->format('d M Y') . ' To ' . $to->format('d M Y');
+        $sheets = [];
 
-        return response($html, 200, [
-            'Content-Type' => 'application/vnd.ms-excel; charset=UTF-8',
+        foreach ($employees as $emp) {
+            $empCompany = strtoupper($overrideCompanyName ?: ($emp->company?->name ?: $defaultCompany));
+            $empName = $emp->displayName();
+            $pings = self::fetchResolvedPings($emp, $from, $to);
+
+            $rows = [];
+            foreach ($pings as $ping) {
+                $accuracyVal = $ping->accuracy;
+                if ($accuracyVal !== null && is_numeric($accuracyVal)) {
+                    $accuracyVal = round((float) $accuracyVal, 2);
+                } else {
+                    $accuracyVal = 5;
+                }
+
+                $batteryVal = ($ping->battery !== null) ? $ping->battery . '%' : '--';
+                $statusVal = $ping->journey_status ?: 'Transit';
+                $timeText = ($isMultiDay && $ping->pinged_at)
+                    ? $ping->pinged_at->format('d M Y') . ' ' . $ping->formatted_time
+                    : $ping->formatted_time;
+                $mapUrl = "https://www.google.com/maps/place/{$ping->lat},{$ping->lng}";
+
+                $rows[] = [
+                    ['value' => $ping->address ?: 'Unknown Location', 'align' => 'left'],
+                    ['value' => $timeText, 'align' => 'center'],
+                    ['value' => $statusVal, 'align' => 'center'],
+                    ['value' => (int) ($ping->points ?: 1), 'type' => 'number', 'align' => 'center'],
+                    ['value' => $accuracyVal, 'type' => 'number', 'align' => 'center'],
+                    ['value' => $batteryVal, 'align' => 'center'],
+                    ['value' => 'View Map', 'url' => $mapUrl, 'align' => 'center'],
+                ];
+            }
+
+            $sheets[] = [
+                'name' => $employees->count() === 1 ? 'Location Report' : $empName,
+                'company' => $empCompany,
+                'title' => "Location Timeline Report - " . strtoupper($empName),
+                'period' => $periodLine,
+                'headers' => ['Address', 'Time', 'Journey Status', 'Points', 'Accuracy', 'Battery', 'View Map'],
+                'widths' => [52, 26, 16, 10, 12, 11, 14],
+                'rows' => $rows,
+                'empty_message' => "No location records found for {$empName} ({$from->format('d M Y')} to {$to->format('d M Y')}).",
+            ];
+        }
+
+        $xlsxBinary = SimpleXlsxWriter::createWorkbook($sheets);
+
+        if ($employees->count() === 1) {
+            $emp = $employees->first();
+            $cleanEmpName = trim(preg_replace('/[^A-Za-z0-9 _.-]/', '_', $emp->displayName()), '_ ') ?: 'Employee';
+            $dateSlug = $isMultiDay ? ($from->format('d M Y') . '_to_' . $to->format('d M Y')) : $from->format('d M Y');
+            $filename = "Location_Timeline_Report_{$cleanEmpName}_{$dateSlug}.xlsx";
+        } else {
+            $cleanCompany = trim(preg_replace('/[^A-Za-z0-9 _.-]/', '_', $overrideCompanyName ?: $defaultCompany), '_ ') ?: 'Company';
+            $dateSlug = $isMultiDay ? ($from->format('d M Y') . '_to_' . $to->format('d M Y')) : $from->format('d M Y');
+            $filename = "Location_Timeline_Report_{$cleanCompany}_{$dateSlug}.xlsx";
+        }
+
+        return response($xlsxBinary, 200, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             'Content-Disposition' => "attachment; filename=\"{$filename}\"",
             'Cache-Control' => 'max-age=0, no-cache, no-store, must-revalidate',
             'Pragma' => 'no-cache',
@@ -276,6 +378,11 @@ class TrackingController extends Controller
             $data['name'] = !empty($rawTitle) ? \Illuminate\Support\Str::limit($rawTitle, 60) : 'Geofence ' . date('Y-m-d H:i');
         }
 
+        $data['assigned_companies'] = array_values($request->input('assigned_companies', []));
+        $data['assigned_categories'] = array_values($request->input('assigned_categories', []));
+        $data['assigned_departments'] = array_values($request->input('assigned_departments', []));
+        $data['assigned_employees'] = array_values($request->input('assigned_employees', []));
+
         if (empty($data['company_id']) && !empty($data['assigned_companies'])) {
             $data['company_id'] = (int) $data['assigned_companies'][0];
         }
@@ -314,8 +421,15 @@ class TrackingController extends Controller
             $data['name'] = !empty($rawTitle) ? \Illuminate\Support\Str::limit($rawTitle, 60) : $geofence->name;
         }
 
-        if (empty($data['company_id']) && !empty($data['assigned_companies'])) {
+        $data['assigned_companies'] = array_values($request->input('assigned_companies', []));
+        $data['assigned_categories'] = array_values($request->input('assigned_categories', []));
+        $data['assigned_departments'] = array_values($request->input('assigned_departments', []));
+        $data['assigned_employees'] = array_values($request->input('assigned_employees', []));
+
+        if (!empty($data['assigned_companies'])) {
             $data['company_id'] = (int) $data['assigned_companies'][0];
+        } else {
+            $data['company_id'] = null;
         }
 
         $geofence->update($data);

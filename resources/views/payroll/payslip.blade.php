@@ -17,8 +17,7 @@
 @php $c = \App\Models\Setting::current(); @endphp
 <div style="display:flex;justify-content:space-between">
     <div>
-        <div style="font-weight:800">ADCodeNexus</div>
-        <h2>{{ $c->company_name }}</h2>
+        <h2>{{ $c->company_name ?: 'Tulsi Group' }}</h2>
         <div>{{ $c->company_address }}</div>
     </div>
     <div>Payslip For the Month<br><b>{{ date('F', mktime(0,0,0,$pay['month'],1)) }} {{ $pay['year'] }}</b></div>

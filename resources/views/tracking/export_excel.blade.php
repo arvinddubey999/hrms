@@ -79,9 +79,9 @@
         <tr>
             <td colspan="7" class="header-title">Location Timeline Report - {{ $empName }}</td>
         </tr>
-        <!-- Row 3: Date -->
+        <!-- Row 3: Period -->
         <tr>
-            <td colspan="7" class="header-date">Date: {{ $formattedDate }}</td>
+            <td colspan="7" class="header-date">Period: From {{ $fromDate ?? $formattedDate }} To {{ $toDate ?? $formattedDate }}</td>
         </tr>
         <!-- Row 4: Spacer -->
         <tr>
@@ -108,7 +108,7 @@
                 }
                 $batteryVal = ($ping->battery !== null) ? $ping->battery . '%' : '75%';
                 $statusVal = $ping->journey_status ?: 'Transit';
-                $mapUrl = "https://www.google.com/maps?q={$ping->lat},{$ping->lng}";
+                $mapUrl = "https://www.google.com/maps/place/{$ping->lat},{$ping->lng}";
             @endphp
             <tr>
                 <td class="tbl-cell text-left">{{ $ping->address ?: 'Unknown Location' }}</td>

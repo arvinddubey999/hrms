@@ -95,15 +95,8 @@ $setting = \App\Models\Setting::current();
         </div>
         <nav class="nav">
             @php $u = auth()->user(); @endphp
-            @if(!$u || $u->hasPermission('employee.view') || $u->hasPermission('attendance.view'))
-                <a class="{{ $nav==='employees'?'active':'' }}" href="{{ route('attendances.index') }}"><i class="fa-solid fa-users" style="width:18px"></i> Employees</a>
-            @endif
-
-            @if(!$u || $u->hasPermission('attendance.view') || $u->hasPermission('attendance.mark'))
-                <details {{ $nav==='attendances'?'open':'' }}>
-                    <summary class="{{ $nav==='attendances'?'active':'' }}"><i class="fa-solid fa-calendar-check" style="width:18px"></i> Attendances</summary>
-                    <a href="{{ route('attendances.index') }}">Live board</a>
-                </details>
+            @if(!$u || $u->hasPermission('employee.view') || $u->hasPermission('attendance.view') || $u->hasPermission('attendance.mark'))
+                <a class="{{ $nav==='attendances'?'active':'' }}" href="{{ route('attendances.index') }}"><i class="fa-solid fa-users" style="width:18px"></i> Employees</a>
             @endif
 
             @if(!$u || $u->hasPermission('leave.view') || $u->hasPermission('leave.apply') || $u->hasPermission('leave.approve'))

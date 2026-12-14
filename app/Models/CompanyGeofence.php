@@ -45,19 +45,28 @@ class CompanyGeofence extends Model
             return false;
         }
 
-        // Super Admin can punch at any office geofence
+        // Super Admin can punch at any active office geofence
         if ($user->isSuperAdmin()) {
             return true;
         }
 
-        // 1. If explicit employees are assigned, check if user is in that list
+        // Admin role can punch at any active geofence within their accessible companies
+        if ($user->isAdmin()) {
+            $compIds = array_map('strval', $user->accessibleCompanyIds());
+            if (!empty($this->assigned_companies)) {
+                $fenceComps = array_map('strval', $this->assigned_companies);
+                return empty($compIds) || count(array_intersect($compIds, $fenceComps)) > 0;
+            }
+            if ($this->company_id) {
+                return empty($compIds) || in_array((string) $this->company_id, $compIds, true);
+            }
+            return true;
+        }
+
+        // 1. If explicit employees are assigned, strictly check if user is in that list
         if (!empty($this->assigned_employees)) {
             $empIds = array_map('strval', $this->assigned_employees);
-            if (in_array((string) $user->id, $empIds, true)) {
-                return true;
-            }
-            // If explicit employees are assigned and user is not one of them, reject
-            return false;
+            return in_array((string) $user->id, $empIds, true);
         }
 
         // 2. Company filter check (must match employee's assigned company on Edit Staff Member)

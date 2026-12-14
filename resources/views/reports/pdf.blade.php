@@ -21,7 +21,7 @@
 
     <h2 class="company-title">{{ $companyName }}</h2>
     <h1 class="report-title">{{ str_replace('_', ' ', strtoupper($type)) }} REPORT</h1>
-    <p style="text-align:center;color:#6b7280;margin-top:0">Period: {{ $from->format('d M Y') }} to {{ $to->format('d M Y') }}</p>
+    <p style="text-align:center;color:#6b7280;margin-top:0">Period: From {{ $from->format('d M Y') }} To {{ $to->format('d M Y') }}</p>
 
     <table class="table">
         <thead>

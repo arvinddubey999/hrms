@@ -383,7 +383,7 @@ $colors = ['#7c3aed','#2563eb','#059669','#db2777','#ea580c','#4f46e5'];
 
 <!-- POPUP MODAL for Clickable Attendance Statistics (Matching Screenshot 2) -->
 <div id="statModal" class="modal-bg">
-    <div class="modal" style="max-width:680px">
+    <div class="modal" style="max-width:740px;width:95%">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
             <h3 id="statModalTitle" style="margin:0">Present Statistics for Today</h3>
             <button class="btn light" onclick="closeStatModal()">&times;</button>
@@ -639,22 +639,24 @@ function openStatModal(type) {
                     
                     var badgeHtml = '';
                     if (emp.in_time || emp.out_time) {
+                        badgeHtml = '<div style="display:inline-flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;align-items:center">';
                         if (emp.in_time) {
-                            badgeHtml += `<span style="background:#bbf7d0;color:#166534;padding:4px 10px;border-radius:12px;font-weight:700;font-size:11px;margin-right:4px">IN ${emp.in_time}</span>`;
+                            badgeHtml += `<span style="display:inline-block;white-space:nowrap;background:#bbf7d0;color:#166534;padding:4px 10px;border-radius:12px;font-weight:700;font-size:11px">IN ${emp.in_time}</span>`;
                         }
                         if (emp.out_time) {
-                            badgeHtml += `<span style="background:#fef08a;color:#854d0e;padding:4px 10px;border-radius:12px;font-weight:700;font-size:11px">OUT ${emp.out_time}</span>`;
+                            badgeHtml += `<span style="display:inline-block;white-space:nowrap;background:#fef08a;color:#854d0e;padding:4px 10px;border-radius:12px;font-weight:700;font-size:11px">OUT ${emp.out_time}</span>`;
                         }
+                        badgeHtml += '</div>';
                     } else if (emp.status === 'not_marked') {
-                        badgeHtml = `<span style="background:#f3f4f6;color:#6b7280;padding:4px 12px;border-radius:12px;font-weight:600;font-size:12px">Not Marked</span>`;
+                        badgeHtml = `<span style="display:inline-block;white-space:nowrap;background:#f3f4f6;color:#6b7280;padding:4px 12px;border-radius:12px;font-weight:600;font-size:12px">Not Marked</span>`;
                     } else if (emp.status === 'absent') {
-                        badgeHtml = `<span style="background:#fee2e2;color:#991b1b;padding:4px 12px;border-radius:12px;font-weight:600;font-size:12px">Absent</span>`;
+                        badgeHtml = `<span style="display:inline-block;white-space:nowrap;background:#fee2e2;color:#991b1b;padding:4px 12px;border-radius:12px;font-weight:600;font-size:12px">Absent</span>`;
                     } else if (emp.status === 'leave') {
-                        badgeHtml = `<span style="background:#ffedd5;color:#9a3412;padding:4px 12px;border-radius:12px;font-weight:600;font-size:12px">Leave</span>`;
+                        badgeHtml = `<span style="display:inline-block;white-space:nowrap;background:#ffedd5;color:#9a3412;padding:4px 12px;border-radius:12px;font-weight:600;font-size:12px">Leave</span>`;
                     } else if (emp.status === 'archived') {
-                        badgeHtml = `<span style="background:#f3f4f6;color:#9ca3af;padding:4px 12px;border-radius:12px;font-weight:600;font-size:12px">Archived</span>`;
+                        badgeHtml = `<span style="display:inline-block;white-space:nowrap;background:#f3f4f6;color:#9ca3af;padding:4px 12px;border-radius:12px;font-weight:600;font-size:12px">Archived</span>`;
                     } else {
-                        badgeHtml = `<span style="background:#f3f4f6;color:#374151;padding:4px 12px;border-radius:12px;font-weight:600;font-size:12px">${emp.status.toUpperCase()}</span>`;
+                        badgeHtml = `<span style="display:inline-block;white-space:nowrap;background:#f3f4f6;color:#374151;padding:4px 12px;border-radius:12px;font-weight:600;font-size:12px">${emp.status.toUpperCase()}</span>`;
                     }
 
                     tbody.innerHTML += `
@@ -664,7 +666,7 @@ function openStatModal(type) {
                                     ${emp.user_name}
                                 </a>
                             </td>
-                            <td style="padding:12px 14px;text-align:right">
+                            <td style="padding:12px 14px;text-align:right;white-space:nowrap">
                                 ${badgeHtml}
                             </td>
                         </tr>

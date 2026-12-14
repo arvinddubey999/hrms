@@ -167,12 +167,34 @@
                             </tr>
                         </thead>
                         <tbody>
+                            @php
+                                $uCurYm = now('Asia/Kolkata')->format('Y-m');
+                                $uPrevWasCurMonth = false;
+                                $uDividerShown = false;
+                            @endphp
                             @foreach($grpTasks as $gTask)
-                                <tr style="border-bottom:1px solid #f1f5f9;cursor:pointer" onclick="openTaskDetailsDrawer({{ json_encode($gTask->load(['creator', 'assignee', 'assignees', 'others', 'department', 'category', 'replies.user', 'attachments', 'histories.user'])) }})">
+                                @php
+                                    $uIsCurMonth = $gTask->due_date && $gTask->due_date->format('Y-m') === $uCurYm;
+                                @endphp
+                                @if(!$uIsCurMonth && $uPrevWasCurMonth && !$uDividerShown)
+                                    @php $uDividerShown = true; @endphp
+                                    <tr>
+                                        <td colspan="7" style="padding:6px 14px;border-top:3px solid #f59e0b;border-bottom:1.5px solid #cbd5e1;background:linear-gradient(90deg,#fef3c7 0%,#f8fafc 65%);font-size:11px;font-weight:800;color:#92400e;text-transform:uppercase;letter-spacing:0.5px">
+                                            <i class="fa-solid fa-layer-group" style="margin-right:6px"></i> Above: {{ now('Asia/Kolkata')->format('F Y') }} Deadline Tasks &bull; Below: Other / Future Tasks
+                                        </td>
+                                    </tr>
+                                @endif
+                                @if($uIsCurMonth) @php $uPrevWasCurMonth = true; @endphp @endif
+                                <tr style="background:{{ $uIsCurMonth ? '#fffbeb' : '#ffffff' }};{{ $uIsCurMonth ? 'box-shadow:inset 4px 0 0 #f59e0b;' : '' }}border-bottom:1px solid #f1f5f9;cursor:pointer" onclick="openTaskDetailsDrawer({{ json_encode($gTask->load(['creator', 'assignee', 'assignees', 'others', 'department', 'category', 'replies.user', 'attachments', 'histories.user'])) }})">
                                     <td style="padding:10px 14px;text-align:center;color:#64748b">{{ $loop->iteration }}</td>
                                     <td style="padding:10px 14px">
                                         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                                             <b style="color:#1e293b">{{ $gTask->title }}</b>
+                                            @if($uIsCurMonth)
+                                                <span class="chip" style="background:#fef3c7;color:#b45309;border:1px solid #fcd34d;font-size:10px;font-weight:800;padding:1px 6px">
+                                                    <i class="fa-solid fa-calendar-check" style="font-size:9px"></i> This Month
+                                                </span>
+                                            @endif
                                             @if($gTask->category)
                                                 <span class="chip task-cat-badge-{{ $gTask->id }}" style="background:{{ $gTask->category->color ? $gTask->category->color . '20' : '#e0e7ff' }};color:{{ $gTask->category->color ?: '#4338ca' }};font-size:10px;font-weight:700;padding:1px 6px">
                                                     <span class="cat-text">{{ $gTask->category->name }}</span>
@@ -297,11 +319,33 @@
                             </tr>
                         </thead>
                         <tbody>
+                            @php
+                                $cCurYm = now('Asia/Kolkata')->format('Y-m');
+                                $cPrevWasCurMonth = false;
+                                $cDividerShown = false;
+                            @endphp
                             @foreach($grpTasks as $gTask)
-                                <tr style="border-bottom:1px solid #f1f5f9;cursor:pointer" onclick="openTaskDetailsDrawer({{ json_encode($gTask->load(['creator', 'assignee', 'assignees', 'others', 'department', 'category', 'replies.user', 'attachments', 'histories.user'])) }})">
+                                @php
+                                    $cIsCurMonth = $gTask->due_date && $gTask->due_date->format('Y-m') === $cCurYm;
+                                @endphp
+                                @if(!$cIsCurMonth && $cPrevWasCurMonth && !$cDividerShown)
+                                    @php $cDividerShown = true; @endphp
+                                    <tr>
+                                        <td colspan="8" style="padding:6px 14px;border-top:3px solid #f59e0b;border-bottom:1.5px solid #cbd5e1;background:linear-gradient(90deg,#fef3c7 0%,#f8fafc 65%);font-size:11px;font-weight:800;color:#92400e;text-transform:uppercase;letter-spacing:0.5px">
+                                            <i class="fa-solid fa-layer-group" style="margin-right:6px"></i> Above: {{ now('Asia/Kolkata')->format('F Y') }} Deadline Tasks &bull; Below: Other / Future Tasks
+                                        </td>
+                                    </tr>
+                                @endif
+                                @if($cIsCurMonth) @php $cPrevWasCurMonth = true; @endphp @endif
+                                <tr style="background:{{ $cIsCurMonth ? '#fffbeb' : '#ffffff' }};{{ $cIsCurMonth ? 'box-shadow:inset 4px 0 0 #f59e0b;' : '' }}border-bottom:1px solid #f1f5f9;cursor:pointer" onclick="openTaskDetailsDrawer({{ json_encode($gTask->load(['creator', 'assignee', 'assignees', 'others', 'department', 'category', 'replies.user', 'attachments', 'histories.user'])) }})">
                                     <td style="padding:10px 14px;text-align:center;color:#64748b">{{ $loop->iteration }}</td>
                                     <td style="padding:10px 14px">
                                         <b style="color:#1e293b">{{ $gTask->title }}</b>
+                                        @if($cIsCurMonth)
+                                            <span class="chip" style="background:#fef3c7;color:#b45309;border:1px solid #fcd34d;font-size:10px;font-weight:800;padding:1px 6px;margin-left:4px">
+                                                <i class="fa-solid fa-calendar-check" style="font-size:9px"></i> This Month
+                                            </span>
+                                        @endif
                                         @if($gTask->client)<small style="display:block;color:#64748b">Client: {{ $gTask->client }}</small>@endif
                                     </td>
                                     <td style="padding:10px 14px">
@@ -390,9 +434,24 @@
                 </tr>
             </thead>
             <tbody>
+                @php
+                    $curMonthYm = now('Asia/Kolkata')->format('Y-m');
+                    $curMonthLabel = now('Asia/Kolkata')->format('F Y');
+                    $prevWasCurrentMonth = false;
+                    $monthDividerRendered = false;
+                @endphp
                 @forelse($items as $task)
                     @php
-                        $rowBg = $task->is_pinned ? '#fff1f2' : ($loop->even ? '#f8fafc' : '#ffffff');
+                        $isCurrentMonthDeadline = $task->due_date && $task->due_date->format('Y-m') === $curMonthYm;
+                        if ($task->is_pinned) {
+                            $rowBg = '#fff1f2';
+                        } elseif ($isCurrentMonthDeadline) {
+                            $rowBg = '#fffbeb';
+                        } else {
+                            $rowBg = $loop->even ? '#f8fafc' : '#ffffff';
+                        }
+                        $rowHoverBg = $isCurrentMonthDeadline ? '#fef3c7' : '#f1f5f9';
+                        $rowAccentStyle = $isCurrentMonthDeadline ? 'box-shadow:inset 4px 0 0 #f59e0b;' : '';
                         
                         // Assignee styling matching screenshot
                         $assigneeName = $task->assignee ? $task->assignee->displayName() : 'Unassigned';
@@ -444,8 +503,27 @@
                         $latestReply = $task->replies ? $task->replies->last() : null;
                         $commentText = $latestReply ? $latestReply->message : ($task->description ?: '-');
                     @endphp
-                    <tr style="background:{{ $rowBg }};border-bottom:1px solid #f1f5f9;cursor:pointer;transition:background 0.15s ease" 
-                        onmouseover="this.style.background='#f1f5f9'" 
+                    @if(!$isCurrentMonthDeadline && $prevWasCurrentMonth && !$monthDividerRendered)
+                        @php $monthDividerRendered = true; @endphp
+                        <tr class="current-month-divider-row">
+                            <td colspan="7" style="padding:0;border-top:3px solid #f59e0b;border-bottom:2px solid #cbd5e1;background:linear-gradient(90deg,#fef3c7 0%,#fffbeb 40%,#f1f5f9 100%)">
+                                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 18px;font-size:11px;font-weight:800;letter-spacing:0.6px;text-transform:uppercase">
+                                    <span style="display:inline-flex;align-items:center;gap:6px;color:#b45309">
+                                        <i class="fa-solid fa-arrow-up"></i> Above: {{ $curMonthLabel }} Deadline Tasks
+                                    </span>
+                                    <span style="display:inline-flex;align-items:center;gap:6px;color:#334155">
+                                        <i class="fa-solid fa-arrow-down"></i> Below: Future / Other Month Tasks
+                                    </span>
+                                </div>
+                            </td>
+                        </tr>
+                    @endif
+                    @if($isCurrentMonthDeadline)
+                        @php $prevWasCurrentMonth = true; @endphp
+                    @endif
+                    <tr class="{{ $isCurrentMonthDeadline ? 'task-row-current-month' : '' }}"
+                        style="background:{{ $rowBg }};{{ $rowAccentStyle }}border-bottom:1px solid #f1f5f9;cursor:pointer;transition:background 0.15s ease" 
+                        onmouseover="this.style.background='{{ $rowHoverBg }}'" 
                         onmouseout="this.style.background='{{ $rowBg }}'"
                         onclick="openTaskDetailsDrawer({{ json_encode($task->load(['creator', 'assignee', 'assignees', 'others', 'department', 'category', 'replies.user', 'attachments', 'histories.user'])) }})"
                         title="Click row to open details for {{ $task->title }}">
@@ -467,6 +545,11 @@
                         <td style="padding:15px 18px">
                             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                                 <span style="font-weight:600;color:#1e293b;font-size:13.5px;line-height:1.3">{{ $task->title }}</span>
+                                @if($isCurrentMonthDeadline)
+                                    <span style="display:inline-flex;align-items:center;gap:4px;background:#fef3c7;color:#b45309;border:1px solid #fcd34d;font-size:10px;font-weight:800;padding:2px 8px;border-radius:999px;white-space:nowrap">
+                                        <i class="fa-solid fa-calendar-check" style="font-size:9px"></i> {{ $curMonthLabel }} Deadline
+                                    </span>
+                                @endif
                                 @if($task->category)
                                     <span class="chip task-cat-badge-{{ $task->id }}" style="background:{{ $task->category->color ? $task->category->color . '20' : '#e0e7ff' }};color:{{ $task->category->color ?: '#4338ca' }};font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:12px;border:1px solid {{ $task->category->color ? $task->category->color . '40' : '#c7d2fe' }}">
                                         <i class="fa-solid fa-tag" style="font-size:9px"></i> <span class="cat-text">{{ $task->category->name }}</span>

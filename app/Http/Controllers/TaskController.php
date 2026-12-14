@@ -42,70 +42,22 @@ class TaskController extends Controller
         $query = $this->getFilteredTasksQuery($request);
         $items = $query->paginate(20)->withQueryString();
 
-        // In user_wise mode, group tasks by assignee and sort tasks by closest deadline first
+        // In user_wise mode, group tasks by assignee and prioritize current month deadline tasks
         $userWiseGroups = null;
         if ($viewMode === 'user_wise') {
             $allMatchingTasks = (clone $query)->get();
             $userWiseGroups = $allMatchingTasks->groupBy(function ($task) {
                 return $task->assignee ? $task->assignee->displayName() : 'Unassigned';
-            })->map(function ($grpTasks) use ($sortDir) {
-                if ($sortDir === 'desc') {
-                    return $grpTasks->sort(function ($a, $b) {
-                        $ad = $a->due_date ? $a->due_date->format('Y-m-d') : '0000-00-00';
-                        $bd = $b->due_date ? $b->due_date->format('Y-m-d') : '0000-00-00';
-                        if ($ad === $bd) {
-                            $at = $a->due_time ?: '00:00:00';
-                            $bt = $b->due_time ?: '00:00:00';
-                            return $bt <=> $at;
-                        }
-                        return $bd <=> $ad;
-                    })->values();
-                } else {
-                    return $grpTasks->sort(function ($a, $b) {
-                        $ad = $a->due_date ? $a->due_date->format('Y-m-d') : '9999-99-99';
-                        $bd = $b->due_date ? $b->due_date->format('Y-m-d') : '9999-99-99';
-                        if ($ad === $bd) {
-                            $at = $a->due_time ?: '23:59:59';
-                            $bt = $b->due_time ?: '23:59:59';
-                            return $at <=> $bt;
-                        }
-                        return $ad <=> $bd;
-                    })->values();
-                }
-            });
+            })->map(fn ($grpTasks) => $this->sortGroupedTasks($grpTasks, $sortDir));
         }
 
-        // In category_wise mode, group tasks by Category and sort tasks by closest deadline first (like User Wise tab)
+        // In category_wise mode, group tasks by Category and prioritize current month deadline tasks
         $categoryWiseGroups = null;
         if ($viewMode === 'category_wise') {
             $allMatchingTasks = (clone $query)->get();
             $categoryWiseGroups = $allMatchingTasks->groupBy(function ($task) {
                 return $task->category ? $task->category->name : 'General / Uncategorized';
-            })->map(function ($grpTasks) use ($sortDir) {
-                if ($sortDir === 'desc') {
-                    return $grpTasks->sort(function ($a, $b) {
-                        $ad = $a->due_date ? $a->due_date->format('Y-m-d') : '0000-00-00';
-                        $bd = $b->due_date ? $b->due_date->format('Y-m-d') : '0000-00-00';
-                        if ($ad === $bd) {
-                            $at = $a->due_time ?: '00:00:00';
-                            $bt = $b->due_time ?: '00:00:00';
-                            return $bt <=> $at;
-                        }
-                        return $bd <=> $ad;
-                    })->values();
-                } else {
-                    return $grpTasks->sort(function ($a, $b) {
-                        $ad = $a->due_date ? $a->due_date->format('Y-m-d') : '9999-99-99';
-                        $bd = $b->due_date ? $b->due_date->format('Y-m-d') : '9999-99-99';
-                        if ($ad === $bd) {
-                            $at = $a->due_time ?: '23:59:59';
-                            $bt = $b->due_time ?: '23:59:59';
-                            return $at <=> $bt;
-                        }
-                        return $ad <=> $bd;
-                    })->values();
-                }
-            });
+            })->map(fn ($grpTasks) => $this->sortGroupedTasks($grpTasks, $sortDir));
         }
 
         $baseCountQuery = Task::query();
@@ -1345,8 +1297,13 @@ class TaskController extends Controller
                 $inner->where('title', 'like', "%{$q}%")
                     ->orWhere('description', 'like', "%{$q}%")
                     ->orWhere('client', 'like', "%{$q}%");
-            }))
-            ->orderByDesc('is_pinned');
+            }));
+
+        $curMonthStart = now('Asia/Kolkata')->startOfMonth()->toDateString();
+        $curMonthEnd = now('Asia/Kolkata')->endOfMonth()->toDateString();
+
+        $query->orderByDesc('is_pinned')
+            ->orderByRaw('CASE WHEN DATE(due_date) >= ? AND DATE(due_date) <= ? THEN 0 ELSE 1 END ASC', [$curMonthStart, $curMonthEnd]);
 
         if ($sortBy === 'deadline') {
             if ($sortDir === 'desc') {
@@ -1360,5 +1317,38 @@ class TaskController extends Controller
         }
 
         return $query;
+    }
+
+    protected function sortGroupedTasks($grpTasks, string $sortDir)
+    {
+        $curMonthYm = now('Asia/Kolkata')->format('Y-m');
+
+        return $grpTasks->sort(function ($a, $b) use ($sortDir, $curMonthYm) {
+            if ($a->is_pinned !== $b->is_pinned) {
+                return $b->is_pinned <=> $a->is_pinned;
+            }
+
+            $aIsCurMonth = ($a->due_date && $a->due_date->format('Y-m') === $curMonthYm) ? 0 : 1;
+            $bIsCurMonth = ($b->due_date && $b->due_date->format('Y-m') === $curMonthYm) ? 0 : 1;
+            if ($aIsCurMonth !== $bIsCurMonth) {
+                return $aIsCurMonth <=> $bIsCurMonth;
+            }
+
+            if ($sortDir === 'desc') {
+                $ad = $a->due_date ? $a->due_date->format('Y-m-d') : '0000-00-00';
+                $bd = $b->due_date ? $b->due_date->format('Y-m-d') : '0000-00-00';
+                if ($ad === $bd) {
+                    return ($b->due_time ?: '00:00:00') <=> ($a->due_time ?: '00:00:00');
+                }
+                return $bd <=> $ad;
+            }
+
+            $ad = $a->due_date ? $a->due_date->format('Y-m-d') : '9999-99-99';
+            $bd = $b->due_date ? $b->due_date->format('Y-m-d') : '9999-99-99';
+            if ($ad === $bd) {
+                return ($a->due_time ?: '23:59:59') <=> ($b->due_time ?: '23:59:59');
+            }
+            return $ad <=> $bd;
+        })->values();
     }
 }

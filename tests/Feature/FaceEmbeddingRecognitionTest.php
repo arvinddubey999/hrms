@@ -504,4 +504,132 @@ class FaceEmbeddingRecognitionTest extends TestCase
         $loginRes = $this->get('/login');
         $loginRes->assertStatus(200)->assertDontSee('ADCodeNexus');
     }
+
+    public function test_daily_pay_type_includes_holidays_and_week_offs_while_monthly_stays_intact(): void
+    {
+        $company = Company::create(['name' => 'Tulsi Fabrics Daily Test']);
+        $dailyEmp = $this->makeUser([
+            'first_name' => 'Asha',
+            'last_name' => 'Patil',
+            'name' => 'Asha Patil',
+            'company_id' => $company->id,
+            'pay_type' => 'daily',
+            'salary' => 400,
+            'wop_applicable' => true,
+            'hop_applicable' => false,
+            'week_off_day' => 'Sunday',
+        ]);
+
+        // Mock exact Nov 2026 summary from SS1/SS2: P=17, WO=4 (incl. 1 WO-P), WOP=1, H=5, Absent=4
+        $mockAttendance = \Mockery::mock(\App\Services\AttendanceService::class);
+        $mockAttendance->shouldReceive('monthSummary')->with($dailyEmp, 2026, 11)->andReturn([
+            'present' => 17,
+            'absent' => 4,
+            'leave' => 0,
+            'weekOff' => 4,
+            'rawWeekOff' => 3,
+            'holiday' => 5,
+            'rawHoliday' => 5,
+            'half' => 0,
+            'doubleDuty' => 0,
+            'wop' => 1,
+            'hop' => 0,
+            'holidayPresent' => 0,
+            'payable' => 27,
+            'rows' => [],
+        ]);
+        $this->app->instance(\App\Services\AttendanceService::class, $mockAttendance);
+
+        $pay = app(\App\Services\PayrollService::class)->compute($dailyEmp, 2026, 11);
+        $this->assertEquals(400.0, (float) $pay['daily']);
+        $this->assertEquals(27, $pay['payable_days']);
+        $this->assertEquals(10800.0, (float) $pay['basic']);
+        $this->assertEquals(10800.0, (float) $pay['net']);
+
+        // Monthly employee with 30-day rule computes dailyRate = salary/30 * payableDays (unchanged)
+        $monthlyEmp = $this->makeUser([
+            'first_name' => 'Monthly',
+            'last_name' => 'Staff',
+            'name' => 'Monthly Staff',
+            'company_id' => $company->id,
+            'pay_type' => 'monthly',
+            'salary' => 15000,
+            'wop_applicable' => true,
+            'hop_applicable' => false,
+            'week_off_day' => 'Sunday',
+        ]);
+        $mockAttendance->shouldReceive('monthSummary')->with($monthlyEmp, 2026, 11)->andReturn([
+            'present' => 17,
+            'absent' => 4,
+            'leave' => 0,
+            'weekOff' => 4,
+            'rawWeekOff' => 3,
+            'holiday' => 5,
+            'rawHoliday' => 5,
+            'half' => 0,
+            'doubleDuty' => 0,
+            'wop' => 1,
+            'hop' => 0,
+            'holidayPresent' => 0,
+            'payable' => 27,
+            'rows' => [],
+        ]);
+
+        $monthlyPay = app(\App\Services\PayrollService::class)->compute($monthlyEmp, 2026, 11);
+        $this->assertEquals(500.0, (float) $monthlyPay['daily']);
+        $this->assertEquals(27, $monthlyPay['payable_days']);
+        $this->assertEquals(13500.0, (float) $monthlyPay['net']);
+    }
+
+    public function test_web_task_list_shows_current_month_deadlines_on_top_with_highlighted_divider(): void
+    {
+        $admin = $this->makeUser(['role' => 'super_admin']);
+        $nowIst = now('Asia/Kolkata');
+
+        Task::create([
+            'title' => 'Future Month Task Item',
+            'status' => 'pending',
+            'priority' => 'medium',
+            'assigned_to' => $admin->id,
+            'created_by' => $admin->id,
+            'due_date' => $nowIst->copy()->addMonths(2)->startOfMonth()->toDateString(),
+        ]);
+
+        Task::create([
+            'title' => 'Past Month Overdue Task',
+            'status' => 'pending',
+            'priority' => 'low',
+            'assigned_to' => $admin->id,
+            'created_by' => $admin->id,
+            'due_date' => $nowIst->copy()->subMonths(1)->startOfMonth()->toDateString(),
+        ]);
+
+        Task::create([
+            'title' => 'Current Month Priority Task',
+            'status' => 'pending',
+            'priority' => 'high',
+            'assigned_to' => $admin->id,
+            'created_by' => $admin->id,
+            'due_date' => $nowIst->copy()->endOfMonth()->toDateString(),
+        ]);
+
+        $res = $this->actingAs($admin)->get('/tasks?status=pending');
+        $res->assertStatus(200);
+        $html = $res->getContent();
+
+        $curPos = strpos($html, 'Current Month Priority Task');
+        $divPos = strpos($html, 'current-month-divider-row');
+        $pastPos = strpos($html, 'Past Month Overdue Task');
+        $futurePos = strpos($html, 'Future Month Task Item');
+
+        $this->assertNotFalse($curPos);
+        $this->assertNotFalse($divPos);
+        $this->assertNotFalse($pastPos);
+        $this->assertNotFalse($futurePos);
+
+        // Current month deadline appears ABOVE divider bar; other/future tasks appear BELOW divider bar
+        $this->assertLessThan($divPos, $curPos);
+        $this->assertGreaterThan($divPos, $pastPos);
+        $this->assertGreaterThan($divPos, $futurePos);
+    }
 }

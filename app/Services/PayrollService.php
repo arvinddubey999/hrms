@@ -30,9 +30,8 @@ class PayrollService
 
         if ($user->pay_type === 'daily' || $user->pay_type === 'hourly') {
             // Strictly Daily Basis from Employee Master (Settings & Master company rule does NOT apply!)
-            // Includes Present + Half/Double Duty + Week Offs + Holidays + Extra WOP/HOP days.
             $daily = ($user->pay_type === 'hourly') ? ((float) $user->salary * 8) : (float) $user->salary;
-            $payableDays = max(0, $presentDays + ($halfDays * 0.5) + ($doubleDutyDays * 2.0) + $weekOffDays + $holidayDays + $extraWop + $extraHop);
+            $payableDays = max(0, $presentDays + ($halfDays * 0.5) + ($doubleDutyDays * 2.0) + $wopCount + $hopCount + $extraWop + $extraHop);
             $hopBonus = 0;
             $basic = round($daily * $payableDays, 2);
         } else {

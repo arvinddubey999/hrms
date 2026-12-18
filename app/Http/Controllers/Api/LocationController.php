@@ -37,7 +37,7 @@ class LocationController extends Controller
             return response()->json(['success' => false, 'message' => 'Unauthenticated or user not found'], 401);
         }
 
-        $inside = GeoService::insideOffice((float) $data['lat'], (float) $data['lng']);
+        $inside = GeoService::insideOffice((float) $data['lat'], (float) $data['lng'], null, $user);
 
         $user->forceFill([
             'last_lat' => $data['lat'],
@@ -47,7 +47,7 @@ class LocationController extends Controller
 
         $address = $data['address'] ?? $request->input('location_text') ?? null;
         if (empty($address) || strtolower(trim($address)) === 'unknown location') {
-            $address = GeoService::reverseGeocode((float)$data['lat'], (float)$data['lng']);
+            $address = GeoService::reverseGeocode((float)$data['lat'], (float)$data['lng'], true);
         }
 
         $ping = $user->locationPings()->create([
@@ -129,7 +129,7 @@ class LocationController extends Controller
             $status = $this->sanitizeStatus($item['journey_status'] ?? $item['status'] ?? 'Transit');
             $address = $item['address'] ?? $item['location_text'] ?? $item['location'] ?? null;
             if (empty($address) || strtolower(trim($address)) === 'unknown location') {
-                $address = GeoService::reverseGeocode($lat, $lng);
+                $address = GeoService::reverseGeocode($lat, $lng, true);
             }
             $stayedMinutes = isset($item['stayed_minutes']) ? (int)$item['stayed_minutes'] : null;
             $speed = isset($item['speed']) ? (float)$item['speed'] : null;

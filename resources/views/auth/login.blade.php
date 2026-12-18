@@ -6,10 +6,20 @@
     <link rel="stylesheet" href="{{ asset('css/app.css') }}">
 </head>
 <body>
+@php
+    $setting = \App\Models\Setting::current();
+    $companyName = ($setting && !empty($setting->company_name)) ? $setting->company_name : 'Tulsi Group';
+    $logoUrl = ($setting && !empty($setting->company_logo))
+        ? asset('storage/' . $setting->company_logo)
+        : asset('images/tulsi_logo.png');
+@endphp
 <div class="login-wrap">
     <form class="login-card" method="post" action="{{ route('login') }}">
         @csrf
-        <div class="brand" style="color:#111;margin-bottom:8px">{{ \App\Models\Setting::current()->company_name ?: 'Tulsi Group' }}<span></span></div>
+        <div class="brand" style="color:#111;margin-bottom:10px;display:flex;align-items:center;gap:12px">
+            <img src="{{ $logoUrl }}" alt="{{ $companyName }} Logo" style="height:40px;width:auto;max-width:56px;object-fit:contain;border-radius:8px;">
+            <span>{{ $companyName }}</span>
+        </div>
         <p class="muted">Admin panel for attendance, payroll and tasks</p>
         @if($errors->any())<div class="flash" style="background:#fee2e2;color:#991b1b">{{ $errors->first() }}</div>@endif
         <label>Employee Code, Phone or Email</label>

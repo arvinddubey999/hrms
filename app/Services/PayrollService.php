@@ -28,7 +28,11 @@ class PayrollService
         $extraWop = (!empty($user->wop_applicable)) ? $wopCount : 0;
         $extraHop = (!empty($user->hop_applicable)) ? $hopCount : 0;
 
-        if ($user->pay_type === 'daily') {
+        $totalWorkedUnits = $presentDays + $halfDays + $doubleDutyDays + $wopCount + $hopCount;
+        if ($totalWorkedUnits <= 0) {
+            $payableDays = 0;
+            $basic = 0.0;
+        } elseif ($user->pay_type === 'daily') {
             // Daily Basis from Employee Master: include qualified Week Offs, Holidays, and applicable extra WOP/HOP days
             $daily = (float) $user->salary;
             $payableDays = max(0, $presentDays + ($halfDays * 0.5) + ($doubleDutyDays * 2.0) + $weekOffDays + $holidayDays + $extraWop + $extraHop);
@@ -53,40 +57,54 @@ class PayrollService
             }
         }
         
-        $advances = $user->advances()
-            ->whereYear('paid_on', $year)
-            ->whereMonth('paid_on', $month)
-            ->get();
-            
-        $incentives = $user->incentives()
-            ->whereYear('paid_on', $year)
-            ->whereMonth('paid_on', $month)
-            ->get();
-            
-        $advanceTotal = (float) $advances->sum('amount');
-        $incentiveTotal = (float) $incentives->sum('amount');
-        $gross = round($basic + $incentiveTotal, 2);
+        if ($totalWorkedUnits <= 0) {
+            $advances = collect();
+            $incentives = collect();
+            $advanceTotal = 0.0;
+            $incentiveTotal = 0.0;
+            $gross = 0.0;
+            $employeeEsi = 0.0;
+            $employerEsi = 0.0;
+            $employeePf = 0.0;
+            $employerPf = 0.0;
+            $totalDeductions = 0.0;
+            $net = 0.0;
+        } else {
+            $advances = $user->advances()
+                ->whereYear('paid_on', $year)
+                ->whereMonth('paid_on', $month)
+                ->get();
+                
+            $incentives = $user->incentives()
+                ->whereYear('paid_on', $year)
+                ->whereMonth('paid_on', $month)
+                ->get();
+                
+            $advanceTotal = (float) $advances->sum('amount');
+            $incentiveTotal = (float) $incentives->sum('amount');
+            $gross = round($basic + $incentiveTotal, 2);
 
-        // Statutory Calculations as per Govt Rules:
-        // 1. ESI (Employee: 0.75%, Employer: 3.25% - Applicable if Gross <= Rs. 21,000)
-        $employeeEsi = 0.00;
-        $employerEsi = 0.00;
-        if ($user->esi_applicable && $user->salary <= 21000) {
-            $employeeEsi = round($gross * 0.0075, 2);
-            $employerEsi = round($gross * 0.0325, 2);
+            // Statutory Calculations as per Govt Rules:
+            // 1. ESI (Employee: 0.75%, Employer: 3.25% - Applicable if Gross <= Rs. 21,000)
+            $employeeEsi = 0.00;
+            $employerEsi = 0.00;
+            if ($user->esi_applicable && $user->salary <= 21000) {
+                $employeeEsi = round($gross * 0.0075, 2);
+                $employerEsi = round($gross * 0.0325, 2);
+            }
+
+            // 2. PF (Employee: 12% capped at Rs. 15,000 basic = max 1800, Employer: 12%)
+            $employeePf = 0.00;
+            $employerPf = 0.00;
+            if (!empty($user->pf_number) || !empty($user->uan)) {
+                $pfBasicCap = min($basic, 15000);
+                $employeePf = round($pfBasicCap * 0.12, 2);
+                $employerPf = round($pfBasicCap * 0.12, 2);
+            }
+
+            $totalDeductions = round($advanceTotal + $employeeEsi + $employeePf, 2);
+            $net = max(0, round($gross - $totalDeductions, 2));
         }
-
-        // 2. PF (Employee: 12% capped at Rs. 15,000 basic = max 1800, Employer: 12%)
-        $employeePf = 0.00;
-        $employerPf = 0.00;
-        if (!empty($user->pf_number) || !empty($user->uan)) {
-            $pfBasicCap = min($basic, 15000);
-            $employeePf = round($pfBasicCap * 0.12, 2);
-            $employerPf = round($pfBasicCap * 0.12, 2);
-        }
-
-        $totalDeductions = round($advanceTotal + $employeeEsi + $employeePf, 2);
-        $net = max(0, round($gross - $totalDeductions, 2));
 
         if ($user->pay_type === 'daily' || $user->pay_type === 'hourly') {
             $remarksNote = sprintf(

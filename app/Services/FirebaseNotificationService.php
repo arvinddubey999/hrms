@@ -2,10 +2,13 @@
 
 namespace App\Services;
 
+use App\Models\LeaveRequest;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class FirebaseNotificationService
 {
@@ -52,27 +55,7 @@ class FirebaseNotificationService
             }
 
             // 2. Send strictly to active Admins / Super Admins (matching the employee's company scope, never regular staff!)
-            $adminTokens = User::where('status', 'active')
-                ->whereNotNull('fcm_token')
-                ->where('fcm_token', '!=', '')
-                ->where('id', '!=', $employee->id)
-                ->get()
-                ->filter(function (User $u) use ($employee) {
-                    if (!$u->isAdmin() && !$u->isSuperAdmin()) {
-                        return false;
-                    }
-                    if ($u->isSuperAdmin()) {
-                        return true;
-                    }
-                    $compIds = $u->accessibleCompanyIds();
-                    return empty($employee->company_id) || empty($compIds) || in_array((int)$employee->company_id, $compIds, true);
-                })
-                ->pluck('fcm_token')
-                ->unique()
-                ->reject(fn ($t) => !empty($employee->fcm_token) && $t === $employee->fcm_token)
-                ->toArray();
-
-            foreach ($adminTokens as $token) {
+            foreach (self::adminTokensForEmployee($employee) as $token) {
                 self::sendFcmV1Message(array_merge(['token' => $token], $basePayload));
             }
 
@@ -173,6 +156,86 @@ class FirebaseNotificationService
                 'task_id' => $taskId,
             ]);
         }
+    }
+
+    /**
+     * Send Push Notification to active Admins / Super Admins when an employee submits a Leave Request.
+     */
+    public static function sendLeaveRequestNotification(User $employee, LeaveRequest $leave): void
+    {
+        try {
+            $fromStr = $leave->from_date ? Carbon::parse($leave->from_date)->format('d M Y') : '';
+            $toStr = $leave->to_date ? Carbon::parse($leave->to_date)->format('d M Y') : '';
+            $dateSpan = ($fromStr && $toStr && $fromStr !== $toStr) ? "{$fromStr} to {$toStr}" : $fromStr;
+
+            $title = sprintf('New Leave Request: %s', $employee->displayName());
+            $body = trim(sprintf(
+                '%s%s%s',
+                ucfirst((string) $leave->leave_type),
+                $dateSpan ? " ({$dateSpan})" : '',
+                !empty($leave->reason) ? ' - ' . Str::limit((string) $leave->reason, 80) : ''
+            ));
+
+            $basePayload = [
+                'notification' => [
+                    'title' => $title,
+                    'body' => $body,
+                ],
+                'data' => [
+                    'type' => 'leave_request',
+                    'request_id' => (string) $leave->id,
+                    'user_id' => (string) $employee->id,
+                    'user_name' => (string) $employee->displayName(),
+                    'click_action' => 'FLUTTER_NOTIFICATION_CLICK',
+                ],
+                'android' => [
+                    'priority' => 'HIGH',
+                    'notification' => [
+                        'sound' => 'default',
+                        'channel_id' => 'attendance_channel',
+                    ],
+                ],
+            ];
+
+            $tokens = self::adminTokensForEmployee($employee);
+            foreach ($tokens as $token) {
+                self::sendFcmV1Message(array_merge(['token' => $token], $basePayload));
+            }
+
+            Log::info("Leave Request push notification dispatched to " . count($tokens) . " admin(s) for User #{$employee->id} (Leave #{$leave->id})");
+        } catch (\Throwable $e) {
+            Log::error('Leave Request Push Notification Error: ' . $e->getMessage(), [
+                'user_id' => $employee->id,
+                'leave_id' => $leave->id ?? null,
+            ]);
+        }
+    }
+
+    /**
+     * Collect unique FCM tokens for active Admins / Super Admins scoped to the employee's company.
+     */
+    public static function adminTokensForEmployee(User $employee): array
+    {
+        return User::where('status', 'active')
+            ->whereNotNull('fcm_token')
+            ->where('fcm_token', '!=', '')
+            ->where('id', '!=', $employee->id)
+            ->get()
+            ->filter(function (User $u) use ($employee) {
+                if (!$u->isAdmin() && !$u->isSuperAdmin()) {
+                    return false;
+                }
+                if ($u->isSuperAdmin()) {
+                    return true;
+                }
+                $compIds = $u->accessibleCompanyIds();
+                return empty($employee->company_id) || empty($compIds) || in_array((int)$employee->company_id, $compIds, true);
+            })
+            ->pluck('fcm_token')
+            ->unique()
+            ->reject(fn ($t) => !empty($employee->fcm_token) && $t === $employee->fcm_token)
+            ->values()
+            ->all();
     }
 
     /**

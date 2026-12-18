@@ -152,7 +152,7 @@ class GeoService
         }
 
         // 3. External Reverse Geocode with tight coordinate caching (~1.1m precision)
-        $cacheKey = 'rev_geo_v2_' . round($lat, 5) . '_' . round($lng, 5);
+        $cacheKey = 'rev_geo_v3_' . round($lat, 5) . '_' . round($lng, 5);
         $resolveFn = function () use ($lat, $lng) {
             $googleKey = config('services.google.maps_api_key') ?: env('GOOGLE_MAPS_API_KEY') ?: env('GOOGLE_MAP_KEY');
 
@@ -500,7 +500,7 @@ class GeoService
         $nearestPlaceAddress = null;
         $nearestDist = 9999.0;
 
-        // 1. Google Places API (New) Nearby Search within 65m sorted by DISTANCE
+        // 1. Google Places API (New) Nearby Search within 30m sorted by DISTANCE
         try {
             $nearby = self::postJson(
                 'https://places.googleapis.com/v1/places:searchNearby',
@@ -510,7 +510,7 @@ class GeoService
                     'locationRestriction' => [
                         'circle' => [
                             'center' => ['latitude' => $lat, 'longitude' => $lng],
-                            'radius' => 65.0,
+                            'radius' => 30.0,
                         ],
                     ],
                 ],
@@ -537,7 +537,7 @@ class GeoService
                     continue;
                 }
                 $dist = self::distanceMeters($lat, $lng, (float) $pLat, (float) $pLng);
-                if ($dist <= 75.0 && $dist < $nearestDist) {
+                if ($dist <= 25.0 && $dist < $nearestDist) {
                     $nearestDist = $dist;
                     $nearestPlaceTitle = $pName;
                     $nearestPlaceAddress = $place['shortFormattedAddress'] ?? ($place['formattedAddress'] ?? null);
@@ -545,26 +545,39 @@ class GeoService
             }
         } catch (\Throwable $e) {}
 
-        // 2. Google Reverse Geocoding API (avoid picking highway/flyover route when premise/street exists)
+        // 2. Google Reverse Geocoding API (prefer premise/street_address over plus_code/flyover route)
         $bestFormattedAddress = null;
         try {
             $gUrl = "https://maps.googleapis.com/maps/api/geocode/json?latlng={$lat},{$lng}&key=" . urlencode($apiKey);
             $gJson = self::fetchJson($gUrl);
             if (($gJson['status'] ?? '') === 'OK' && !empty($gJson['results'])) {
+                $preferredTypes = ['street_address', 'premise', 'subpremise', 'establishment', 'point_of_interest'];
                 foreach ($gJson['results'] as $res) {
                     $types = $res['types'] ?? [];
                     $formatted = trim((string) ($res['formatted_address'] ?? ''));
-                    if ($formatted === '') {
+                    if ($formatted === '' || empty(array_intersect($types, $preferredTypes))) {
                         continue;
                     }
-                    // Skip pure route/flyover/plus-code if a premise/street_address exists
-                    if (in_array('route', $types, true) || in_array('plus_code', $types, true)) {
-                        if (self::isRoadOrFlyoverName(Str::before($formatted, ','))) {
+                    if (!self::isRoadOrFlyoverName(Str::before($formatted, ','))) {
+                        $bestFormattedAddress = $formatted;
+                        break;
+                    }
+                }
+                if (!$bestFormattedAddress) {
+                    foreach ($gJson['results'] as $res) {
+                        $types = $res['types'] ?? [];
+                        $formatted = trim((string) ($res['formatted_address'] ?? ''));
+                        if ($formatted === '') {
                             continue;
                         }
+                        if (in_array('route', $types, true) || in_array('plus_code', $types, true)) {
+                            if (self::isRoadOrFlyoverName(Str::before($formatted, ','))) {
+                                continue;
+                            }
+                        }
+                        $bestFormattedAddress = $formatted;
+                        break;
                     }
-                    $bestFormattedAddress = $formatted;
-                    break;
                 }
                 if (!$bestFormattedAddress && !empty($gJson['results'][0]['formatted_address'])) {
                     $bestFormattedAddress = trim((string) $gJson['results'][0]['formatted_address']);

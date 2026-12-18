@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\LeaveRequest;
+use App\Services\FirebaseNotificationService;
 use Illuminate\Http\Request;
 
 class LeaveController extends Controller
@@ -45,6 +46,7 @@ class LeaveController extends Controller
         $data['user_id'] = $request->user()->id;
         $data['status'] = 'pending';
         $leave = LeaveRequest::query()->create($data);
+        FirebaseNotificationService::sendLeaveRequestNotification($request->user(), $leave);
 
         return response()->json(['data' => $leave], 201);
     }

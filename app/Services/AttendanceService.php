@@ -318,8 +318,13 @@ class AttendanceService
                 // Rule: WEEK OFF HAI AND WEEK OFF KE DIN AGAR KOI BHI EMPLOYEE PRESENT HOTA HAI TO USKO WOP AANA CHAHIYE , ( WEEK OFF PRESENT )
                 return 'wop';
             }
-            // Future dates cannot be marked absent in advance - they show as scheduled week_off
-            if ($date->isFuture() || $date->isToday()) {
+            $todayIst = now('Asia/Kolkata')->startOfDay();
+            $dateStart = $date->copy()->startOfDay();
+            // Future week-off dates have not arrived yet and must not be counted or highlighted in advance
+            if ($dateStart->gt($todayIst)) {
+                return 'not_marked';
+            }
+            if ($dateStart->equalTo($todayIst)) {
                 return 'week_off';
             }
             if ($this->isWeekOffQualified($user, $date)) {
@@ -518,6 +523,27 @@ class AttendanceService
             ];
         }
 
+        // Zero-attendance safeguard: if an employee has no present/worked days in the month,
+        // no Week Offs should be granted or paid.
+        $hasAnyWorkedDay = ($present + $half + $doubleDuty + $wop + $hop) > 0;
+        if (!$hasAnyWorkedDay) {
+            $weekOff = 0;
+            $wop = 0;
+            $todayIst = now('Asia/Kolkata')->startOfDay();
+            foreach ($rows as &$row) {
+                if ($row['status'] === 'week_off') {
+                    $rowDate = Carbon::parse($row['date'], 'Asia/Kolkata')->startOfDay();
+                    if ($rowDate->gt($todayIst)) {
+                        $row['status'] = 'not_marked';
+                    } else {
+                        $row['status'] = 'absent';
+                        $absent++;
+                    }
+                }
+            }
+            unset($row);
+        }
+
         // Total Qualified Week Offs and Holidays (including days where employee physically worked)
         // For display in WO and H columns so counts do not appear 1 short when employee works on WO / Holiday:
         $totalWeekOff = $weekOff + $wop;
@@ -619,22 +645,29 @@ class AttendanceService
     {
         $setting ??= Setting::current();
         if ($lat && $lng && !($lat == 0.0 && $lng == 0.0)) {
-            // 1. Check if coordinates fall inside an active company geofence applicable to this user
+        // 1. Check if coordinates fall inside an active company geofence applicable to this user
+        //    (Skip geofence name substitution for Anywhere employees so their exact real location shows.)
+        $isAnywhere = $user && $user->isAnywherePunchValid();
+        if (!$isAnywhere) {
             try {
-                $geofences = \App\Models\CompanyGeofence::where('status', 'active')->get();
-                foreach ($geofences as $fence) {
-                    if ($user && !$fence->appliesToUser($user)) {
-                        continue;
-                    }
+                $applicableFences = GeoService::applicableGeofencesForUser($user);
+                $closestFence = null;
+                $closestDist = INF;
+                foreach ($applicableFences as $fence) {
                     if ($fence->latitude && $fence->longitude) {
                         $dist = GeoService::distanceMeters($lat, $lng, (float)$fence->latitude, (float)$fence->longitude);
                         $fenceRadius = max((float)($fence->radius ?: 100), 5.0);
-                        if ($dist <= $fenceRadius) {
-                            return $fence->name;
+                        if ($dist <= $fenceRadius && $dist < $closestDist) {
+                            $closestDist = $dist;
+                            $closestFence = $fence;
                         }
                     }
                 }
+                if ($closestFence) {
+                    return $closestFence->name;
+                }
             } catch (\Throwable $e) {}
+        }
 
             // 2. Reverse-geocode to the real physical address (Google Maps / POI, building, street, city)
             $realAddr = GeoService::reverseGeocode($lat, $lng, true);

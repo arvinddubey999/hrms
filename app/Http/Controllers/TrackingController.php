@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\CompanyGeofence;
 use App\Models\LocationPing;
 use App\Models\Setting;
 use App\Models\User;
@@ -40,15 +41,7 @@ class TrackingController extends Controller
                 ->orderBy('pinged_at', 'asc')
                 ->get();
 
-            foreach ($pings as $p) {
-                if (empty($p->address) || strtolower(trim($p->address)) === 'unknown location') {
-                    $resolved = GeoService::reverseGeocode((float)$p->lat, (float)$p->lng);
-                    if ($resolved) {
-                        $p->address = $resolved;
-                        $p->save();
-                    }
-                }
-            }
+            self::resolvePingAddresses($pings, 40);
         }
 
         $totalLocations = $pings->count();
@@ -121,26 +114,53 @@ class TrackingController extends Controller
             ->orderBy('pinged_at', 'asc')
             ->get();
 
-        $resolvedBudget = 25;
-        foreach ($pings as $p) {
-            if ($resolvedBudget <= 0) {
-                break;
-            }
-            if (empty($p->address) || strtolower(trim($p->address)) === 'unknown location') {
-                $resolvedBudget--;
-                try {
-                    $resolved = GeoService::reverseGeocode((float)$p->lat, (float)$p->lng);
-                    if ($resolved) {
-                        $p->address = $resolved;
-                        $p->save();
-                    }
-                } catch (\Throwable $e) {
-                    // Continue export cleanly even if reverse geocode fails
-                }
-            }
-        }
+        self::resolvePingAddresses($pings, 25);
 
         return $pings;
+    }
+
+    /**
+     * Resolve missing or generic geofence-name addresses on live tracking pings using exact reverse geocoding.
+     */
+    private static function resolvePingAddresses($pings, int $budget = 25): void
+    {
+        $genericLabels = CompanyGeofence::pluck('name')
+            ->map(fn ($name) => strtolower(trim((string) $name)))
+            ->filter()
+            ->values()
+            ->all();
+        $genericLabels[] = 'unknown location';
+        $officeAddr = strtolower(trim((string) (Setting::current()->office_address ?? '')));
+        if ($officeAddr !== '') {
+            $genericLabels[] = $officeAddr;
+        }
+        $genericLabels[] = 'tulsi group office';
+
+        $resolvedCoords = [];
+        foreach ($pings as $p) {
+            $addrNorm = strtolower(trim((string) ($p->address ?? '')));
+            $needsResolve = ($addrNorm === '' || in_array($addrNorm, $genericLabels, true));
+            if (!$needsResolve || empty($p->lat) || empty($p->lng)) {
+                continue;
+            }
+            $coordKey = round((float) $p->lat, 5) . '_' . round((float) $p->lng, 5);
+            if (!array_key_exists($coordKey, $resolvedCoords)) {
+                if ($budget <= 0) {
+                    continue;
+                }
+                $budget--;
+                try {
+                    $resolvedCoords[$coordKey] = GeoService::reverseGeocode((float) $p->lat, (float) $p->lng, true);
+                } catch (\Throwable $e) {
+                    $resolvedCoords[$coordKey] = null;
+                }
+            }
+            $resolved = $resolvedCoords[$coordKey] ?? null;
+            if ($resolved && strtolower(trim($resolved)) !== $addrNorm) {
+                $p->address = $resolved;
+                $p->save();
+            }
+        }
     }
 
     /**

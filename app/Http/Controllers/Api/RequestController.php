@@ -7,6 +7,7 @@ use App\Models\Advance;
 use App\Models\Holiday;
 use App\Models\LeaveRequest;
 use App\Models\User;
+use App\Services\FirebaseNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 
@@ -172,6 +173,8 @@ class RequestController extends Controller
             'document_photo' => $path,
             'status' => 'pending',
         ]);
+
+        FirebaseNotificationService::sendLeaveRequestNotification($request->user(), $leave);
 
         return response()->json([
             'ok' => true,
